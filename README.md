@@ -39,6 +39,11 @@ sudo apt install ./target/debian/*.deb
 ```
 
 For development, use `cargo build --workspace` and `cargo test --workspace`.
+Release builds include full Rust/C++ debug symbols; `make deb` preserves them
+in the installed binaries rather than stripping them or requiring a separate
+debug package. `make test` runs the workspace suite and a mandatory no-action
+startup smoke of the ordinary release UI. Packaging runs that smoke too before
+creating packages; CI runs `make test` on every pull request and push to `main`.
 Without Qt, build only the daemon with `cargo build -p gdrived`.
 See the [`Makefile`](Makefile) for release/package targets and the
 [UI README](crates/gdrive-ui/README.md#ui-testing) for UI-specific tests.

@@ -2,7 +2,8 @@
 #
 # Targets:
 #   make build     - build all workspace crates in release mode
-#   make test      - run the workspace test suite
+#   make test      - run the workspace test suite and production release startup smoke
+#   make smoke     - build release binaries and run the no-action UI startup smoke
 #   make deb       - build .deb packages for gdrived and gdrive-ui (via cargo-deb)
 #   make install   - install the built .deb packages (prints the sudo command; see note below)
 #   make uninstall - remove the installed packages (prints the sudo command)
@@ -19,36 +20,45 @@
 # exact command for you to run.
 
 CARGO ?= cargo
-DEB_DIR := target/debian
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
+DEB_DIR := $(TARGET_DIR)/debian
 PACKAGES := gdrived gdrive-ui
 
-.PHONY: all build test deb install uninstall clean help
+.PHONY: all build test smoke deb install uninstall clean help
 
 all: build
 
 help:
-	@echo "Available targets: build, test, deb, install, uninstall, clean"
+	@echo "Available targets: build, test, smoke, deb, install, uninstall, clean"
 
 build:
 	$(CARGO) build --workspace --release
 
 test:
+	./scripts/test-ui-startup.py
 	$(CARGO) test --workspace
+	$(MAKE) smoke
 
-deb: build
+smoke: build
+	./scripts/smoke-ui-startup.py --bin "$(TARGET_DIR)/release/gdrive-ui" --artifacts "$(TARGET_DIR)/startup-smoke"
+
+deb: smoke
 	@for pkg in $(PACKAGES); do \
 		echo "==> building .deb for $$pkg"; \
-		$(CARGO) deb -p $$pkg --no-build || exit 1; \
+		$(CARGO) deb -p $$pkg --no-build --no-strip --no-separate-debug-symbols || exit 1; \
 	done
 	@echo
 	@echo "Built packages:"
-	@ls -1 $(DEB_DIR)/*.deb
+	@ls -1 "$(DEB_DIR)"/*.deb
 
 install: deb
 	@echo "This target only prints the install command - it does not run it for you."
 	@echo "Run the following yourself:"
 	@echo
-	@echo "  sudo apt install ./$(DEB_DIR)/*.deb"
+	@case "$(DEB_DIR)" in \
+		/*) echo '  sudo apt install "$(DEB_DIR)"/*.deb' ;; \
+		*) echo '  sudo apt install "./$(DEB_DIR)"/*.deb' ;; \
+	esac
 	@echo
 	@echo "(apt resolves/installs any missing dependencies, e.g. Qt6 QML modules; use dpkg -i + apt --fix-broken install -f as an alternative)"
 
@@ -60,4 +70,4 @@ uninstall:
 
 clean:
 	$(CARGO) clean
-	rm -rf $(DEB_DIR)
+	rm -rf "$(DEB_DIR)"

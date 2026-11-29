@@ -45,6 +45,11 @@ fn main() {
         engine.as_mut().load(&QUrl::from(
             "qrc:/qt/qml/org/gclient/gdrive_ui/qml/main.qml",
         ));
+        if !application::has_visible_window(&engine) {
+            tracing::error!("gdrive-ui failed to create its main window");
+            std::process::exit(1);
+        }
+        tracing::info!("gdrive-ui startup complete");
         #[cfg(feature = "test-support")]
         smoke::observe(engine.as_mut());
     }

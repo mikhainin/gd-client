@@ -167,6 +167,40 @@ operations are not covered by the D-Bus deadlines.
 
 ## UI testing
 
+### Mandatory no-action startup smoke
+
+`cargo test --workspace` (or `cargo test -p gdrive-ui`) always starts the
+ordinary UI binary through `tests/startup.rs`; this test is not ignored and
+does not require `test-support`. `make test` also builds and smokes the ordinary
+**release** UI, and `make deb` requires that release smoke before packaging.
+The test workflow runs `make test` on every pull request and push to `main`.
+Python 3 and `dbus-daemon` are required in addition to the normal Qt prerequisites.
+
+```sh
+make smoke
+./scripts/smoke-ui-startup.py --bin target/release/gdrive-ui --artifacts target/startup-smoke
+```
+
+The runner loads production main/QML with its compiled QML cache enabled,
+allows up to 15 seconds for the main window to be created, then requires the
+process to remain alive for seven more seconds, covering initial requests and
+two polling intervals even after slow QML loading.
+It never opens a dialog or takes a UI action. A clean temporary home and a
+private bus with no activatable services prevent contact with the installed
+daemon, account, or sync folders. It uses offscreen/software rendering, not a
+real desktop/tray host. Child startup, observation, and cleanup are bounded;
+logs and `result.json` remain in a unique artifact directory on success or
+failure. Only its owned UI and bus are stopped.
+The Makefile and runner defaults honor `CARGO_TARGET_DIR` for binary and
+artifact paths; package listing and installation instructions use the same
+target directory. `scripts/test-ui-startup.py`, included in `make test`, covers
+delayed readiness, post-readiness crashes, readiness timeout, and target overrides.
+
+The `SyncManager` completion handler calls `syncManager.initialize()` with an
+explicit receiver: Qt's compiled QML context-property lookup for an unqualified
+`initialize()` can crash during startup. Missing main-window creation exits
+with an error instead of leaving an empty process running.
+
 ### Hidden full-application smoke
 
 From the workspace root, with the normal Qt prerequisites and `dbus-daemon`,
