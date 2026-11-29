@@ -305,10 +305,59 @@ feature in packaged binaries.
   startup already created `sync_folder_state`, its non-null tokens take
   precedence; legacy tokens fill missing entries or null tokens. Existing
   file metadata and indexes are retained, and a failed upgrade rolls back.
+  The database's `PRAGMA user_version` tracks the schema version; startup
+  applies only missing migrations. See [database migrations](#database-migrations)
+  for the permanent upgrade contract.
 - `ownership` — resolves configured owner user/group names to numeric
   uid/gid, falling back to the daemon process's user/group for empty or
   unresolved names, and applies them to synced files. Ownership failures
   propagate as sync errors; the daemon needs permission to set the chosen owner.
+
+## Database migrations
+
+`state_db/migrations.rs` contains the append-only schema history. Every database
+schema change must append a migration, introducing the next consecutive version.
+Never edit, reorder, remove, or squash migrations once released: all previously
+supported versions must remain upgradeable directly to the current schema,
+without installing intermediate application releases. Ordinary sync-data writes
+do not advance the schema version.
+
+Version 0 covers all pre-versioning databases, including legacy sync-pair schemas
+and databases partially upgraded by earlier startup code. The retained migrations
+tolerate already-present tables/columns to preserve those databases' mappings,
+tokens, metadata, pending upload stages, and queue revisions.
+
+| Version | Schema addition |
+| --- | --- |
+| 1 | Per-folder file mappings and page tokens; legacy sync-pair conversion |
+| 2 | Durable pending local changes and upload stages |
+| 3 | Pending-change revisions |
+| 4 | Remote MIME types |
+| 5 | File-mapping identity versions |
+
+New databases run the same migrations as old databases. Every opener first
+acquires an exclusive OS file lock on `<canonical-database-path>.startup-lock`,
+with a five-second bounded wait. The lock serializes version validation,
+SQLite settings changes (including the WAL switch), and migrations across
+connections and processes, including symlink aliases. It is released on success
+or error; contention timeouts retain their classification and error source.
+The private, empty lock file remains on disk: never unlink it while openers may
+be running, since replacing its inode would split the lock.
+
+Startup reads
+`PRAGMA user_version` under an immediate transaction's write lock, applies
+each missing version in order, and updates the version within that transaction.
+All schema changes and version updates commit together; a failure rolls back
+the entire upgrade and preserves the SQLite error source and failed target
+version. Reopening a current database does not replay migrations.
+
+Negative or newer-than-supported versions are rejected explicitly before
+changing database settings, schema, or data. An older app cannot safely
+interpret a future schema; use an app release that supports it rather than
+resetting the version or deleting sync history. All future application versions
+must use the same startup lock before changing settings or schema. Startup also
+rechecks the version under the transaction lock so concurrent openers cannot
+replay completed steps.
 
 ## Current limitations
 

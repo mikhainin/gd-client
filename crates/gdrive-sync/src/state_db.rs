@@ -11,6 +11,8 @@ use uuid::Uuid;
 use crate::drive_client::DriveFile;
 use crate::error::SyncError;
 
+mod migrations;
+
 // `Connection` is `Send` but not `Sync` (it caches prepared statements in a
 // `RefCell`), so a plain `Connection` field would make `Arc<StateDb>` not
 // `Send`, which `tokio::spawn` requires for the sync engine's per-folder
@@ -25,109 +27,11 @@ impl StateDb {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        let db = Self {
+        let mut conn = Connection::open(path)?;
+        migrations::initialize(&mut conn, path, std::time::Duration::from_secs(5))?;
+        Ok(Self {
             conn: Mutex::new(conn),
-        };
-        db.migrate()?;
-        Ok(db)
-    }
-
-    fn migrate(&self) -> Result<(), SyncError> {
-        let mut conn = self.conn.lock().unwrap();
-        let transaction = conn.transaction()?;
-        let has_pair_id: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('file_state') WHERE name = 'sync_pair_id')",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_pair_id {
-            transaction.execute(
-                "ALTER TABLE file_state RENAME COLUMN sync_pair_id TO sync_folder_id",
-                [],
-            )?;
-        }
-        transaction.execute_batch(
-            r#"
-            CREATE TABLE IF NOT EXISTS sync_folder_state (
-                sync_folder_id     TEXT PRIMARY KEY,
-                changes_page_token TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS file_state (
-                sync_folder_id      TEXT NOT NULL,
-                local_rel_path       TEXT NOT NULL,
-                drive_file_id     TEXT,
-                is_folder         INTEGER NOT NULL DEFAULT 0,
-                local_mtime_secs  INTEGER,
-                drive_modified_time TEXT,
-                md5_checksum      TEXT,
-                PRIMARY KEY (sync_folder_id, local_rel_path)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_file_state_drive_id
-                ON file_state (sync_folder_id, drive_file_id);
-
-            CREATE TABLE IF NOT EXISTS pending_local_changes (
-                sync_folder_id TEXT NOT NULL,
-                local_rel_path TEXT NOT NULL,
-                upload_json TEXT,
-                revision INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY (sync_folder_id, local_rel_path)
-            );
-            "#,
-        )?;
-        let has_pair_state: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_pair_state')",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_pair_state {
-            transaction.execute_batch(
-                "INSERT INTO sync_folder_state (sync_folder_id, changes_page_token)
-                 SELECT sync_pair_id, changes_page_token FROM sync_pair_state WHERE true
-                 ON CONFLICT(sync_folder_id) DO UPDATE SET changes_page_token =
-                     COALESCE(sync_folder_state.changes_page_token, excluded.changes_page_token);
-                 DROP TABLE sync_pair_state;",
-            )?;
-        }
-        let has_revision: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('pending_local_changes') WHERE name = 'revision')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !has_revision {
-            transaction.execute(
-                "ALTER TABLE pending_local_changes ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
-                [],
-            )?;
-        }
-        let has_mime: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('file_state') WHERE name = 'remote_mime_type')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !has_mime {
-            transaction.execute(
-                "ALTER TABLE file_state ADD COLUMN remote_mime_type TEXT",
-                [],
-            )?;
-        }
-        let has_version: bool = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('file_state') WHERE name = 'state_version')",
-            [], |row| row.get(0),
-        )?;
-        if !has_version {
-            transaction.execute(
-                "ALTER TABLE file_state ADD COLUMN state_version TEXT NOT NULL DEFAULT ''",
-                [],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(())
+        })
     }
 
     pub fn get_page_token(&self, sync_folder_id: Uuid) -> Result<Option<String>, SyncError> {
