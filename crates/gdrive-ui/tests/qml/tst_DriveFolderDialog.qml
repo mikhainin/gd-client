@@ -135,7 +135,9 @@ TestCase {
         compare(findChild(dialog, "driveFoldersErrorLabel").text, "Drive request timed out")
         verify(!findChild(dialog, "driveFoldersEmptyLabel").visible)
         verify(!findChild(dialog, "selectDriveFolderButton").enabled)
-        mouseClick(findChild(dialog, "retryDriveFoldersButton"))
+        var retry = findChild(dialog, "retryDriveFoldersButton")
+        waitForRendering(retry)
+        mouseClick(retry)
         compare(backend.requests, 2)
         compare(dialog.loading, true)
         compare(dialog.errorMessage, "")
@@ -171,7 +173,9 @@ TestCase {
 
     function test_root_and_nested_selection_values() {
         backend.complete(backend.generation, [], "")
-        mouseClick(findChild(dialog, "selectDriveFolderButton"))
+        var select = findChild(dialog, "selectDriveFolderButton")
+        waitForRendering(select)
+        mouseClick(select)
         compare(selection.count, 1)
         compare(selection.signalArguments[0][0], "")
         compare(selection.signalArguments[0][1], "My Drive")
@@ -294,6 +298,24 @@ TestCase {
         backend.complete(backend.generation, [], "")
         compare(dialog.entries.length, 0)
         compare(dialog.currentFolder().id, "")
+    }
+
+    function test_long_breadcrumbs_scroll_without_overlapping_folder_list() {
+        for (var i = 0; i < 5; i++)
+            dialog.enterFolder("child" + i, "Long folder name " + i)
+        backend.complete(backend.generation, [], "")
+        var breadcrumbs = findChild(dialog, "driveFolderBreadcrumbs")
+        var list = findChild(dialog, "driveFolderList")
+        var select = findChild(dialog, "selectDriveFolderButton")
+        tryVerify(() => breadcrumbs.contentWidth > breadcrumbs.width)
+        compare(breadcrumbs.clip, true)
+        verify(list.height > 0)
+        verify(select.y >= breadcrumbs.y + breadcrumbs.height)
+        compare(select.text, "Select Folder")
+        select.forceActiveFocus()
+        keyClick(Qt.Key_Space)
+        compare(selection.count, 1)
+        compare(selection.signalArguments[0][0], "child4")
     }
 
     function test_close_and_reopen_rejects_late_results() {

@@ -5,7 +5,7 @@
 //
 // Deliberately avoids QtQuick.Layouts (not always packaged alongside the
 // base QtQuick Controls modules on every distro) in favour of plain
-// Row/Column with explicit widths.
+// Row/Column/Flow with explicit widths.
 
 import QtQuick
 import QtQuick.Controls
@@ -23,8 +23,10 @@ ApplicationWindow {
     minimumWidth: 480
     minimumHeight: 320
     visible: true
-    title: qsTr("g-client - Google Drive Sync")
+    title: qsTr("Sync Folders - g-client")
     color: palette.window
+    LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+    LayoutMirroring.childrenInherit: true
 
     // Approximation of the Breeze Dark palette, applied via the Binding
     // below when SyncManager.darkMode (detected via the freedesktop desktop
@@ -124,58 +126,58 @@ ApplicationWindow {
     }
 
     header: ToolBar {
-        Row {
-            anchors.fill: parent
-            anchors.margins: 8
-            spacing: 8
-
-            Label {
-                text: qsTr("Sync folders")
-                font.bold: true
-                width: root.width - 470
-                anchors.verticalCenter: parent.verticalCenter
-            }
-
-            Label {
-                text: syncManager.connected ? qsTr("Connected to gdrived") : qsTr("Not connected")
-                color: syncManager.connected ? "green" : "red"
-                anchors.verticalCenter: parent.verticalCenter
-            }
-
-            AccessibleButton {
-                text: !syncManager.authenticationKnown ? qsTr("Account status\u2026")
-                    : syncManager.authenticated ? qsTr("Sign out") : qsTr("Sign in\u2026")
-                enabled: syncManager.connected && syncManager.authenticationKnown && !syncManager.busy
-                anchors.verticalCenter: parent.verticalCenter
-                onClicked: syncManager.authenticated ? syncManager.signOut() : syncManager.signIn()
-            }
-
-            AccessibleButton {
-                text: qsTr("Refresh")
-                enabled: !syncManager.busy && !syncManager.refreshing
-                onClicked: syncManager.refresh()
-            }
-
-            AccessibleButton {
+        padding: 6
+        contentItem: Flow {
+            spacing: 6
+            AccessibleToolButton {
                 objectName: "addFolderButton"
-                text: qsTr("Add folder\u2026")
+                text: qsTr("Add Folder\u2026")
+                icon.name: "folder-new"
                 Accessible.name: qsTr("Add folder")
                 enabled: !syncManager.busy
                 onClicked: addDialog.open()
             }
+            AccessibleToolButton {
+                id: refreshButton
+                text: qsTr("Refresh")
+                icon.name: "view-refresh"
+                enabled: !syncManager.busy && !syncManager.refreshing
+                onClicked: syncManager.refresh()
+            }
+            AccessibleToolButton {
+                text: !syncManager.authenticationKnown ? qsTr("Account status\u2026")
+                    : syncManager.authenticated ? qsTr("Sign out") : qsTr("Sign in\u2026")
+                enabled: syncManager.connected && syncManager.authenticationKnown && !syncManager.busy
+                onClicked: syncManager.authenticated ? syncManager.signOut() : syncManager.signIn()
+            }
         }
     }
 
+    Shortcut {
+        sequences: [StandardKey.New]
+        enabled: !syncManager.busy && !addDialog.visible
+        onActivated: addDialog.open()
+    }
+    Shortcut {
+        sequences: [StandardKey.Refresh, "Ctrl+R"]
+        enabled: refreshButton.enabled
+        onActivated: syncManager.refresh()
+    }
 
     Column {
         anchors.fill: parent
-        anchors.margins: 8
-        spacing: 8
+        anchors.margins: 12
+        spacing: 12
 
         Label {
+            text: qsTr("Sync folders")
+            font.bold: true
+        }
+        Label {
             text: trayPresentation.tooltip.split("\n")[0] + (syncManager.statusMessage ? "\n" + syncManager.statusMessage : "")
+            textFormat: Text.PlainText
             width: parent.width
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
         }
 
         ListView {
@@ -184,70 +186,21 @@ ApplicationWindow {
             height: Math.max(0, parent.height - y)
             clip: true
             model: root.folders
-            spacing: 4
+            spacing: 6
+            ScrollBar.vertical: ScrollBar {}
 
-            delegate: Frame {
-                width: folderList.width
-
-                Row {
-                    anchors.fill: parent
-                    spacing: 8
-
-                    Column {
-                        width: parent.width - 220
-                        spacing: 2
-
-                        Label {
-                            text: modelData.displayName
-                            font.bold: true
-                        }
-                        Label {
-                            text: modelData.localPath
-                            font.pixelSize: 11
-                            opacity: 0.7
-                        }
-                        DriveFolderPath {
-                            objectName: "configuredDriveFolderPath"
-                            width: parent.width
-                            folderId: modelData.driveFolderId
-                            folderPath: modelData.driveFolderPath
-                            font.pixelSize: 11
-                            opacity: 0.7
-                        }
-                    }
-
-                    Label {
-                        text: !modelData.enabled ? qsTr("paused")
-                            : !syncManager.connected || !syncManager.authenticationKnown ? qsTr("status unavailable")
-                            : !syncManager.authenticated ? qsTr("signed out")
-                            : modelData.running ? qsTr("syncing") : qsTr("starting\u2026")
-                        color: !modelData.enabled ? "gray"
-                            : syncManager.connected && syncManager.authenticationKnown && syncManager.authenticated && modelData.running ? "green" : "orange"
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    SyncFolderSwitch {
-                        enabled: !syncManager.busy
-                        Accessible.name: qsTr("Enable sync for %1").arg(modelData.displayName)
-                        backendChecked: modelData.enabled
-                        anchors.verticalCenter: parent.verticalCenter
-                        onChangeRequested: desired => syncManager.setFolderEnabled(modelData.id, desired)
-                    }
-
-                    AccessibleButton {
-                        text: qsTr("Remove")
-                        enabled: !syncManager.busy
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: syncManager.removeFolder(modelData.id)
-                    }
-                }
+            delegate: SyncFolderDelegate {
+                width: folderList.width - (folderList.ScrollBar.vertical.visible ? folderList.ScrollBar.vertical.width : 0)
+                backend: syncManager
             }
 
             Label {
                 anchors.centerIn: parent
+                width: Math.min(parent.width - 24, 450)
                 visible: folderList.count === 0
-                text: qsTr("No sync folders configured yet. Click \"Add folder\u2026\" to create one.")
-                opacity: 0.6
+                text: qsTr("No sync folders configured.\nUse Add Folder to start syncing.")
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
             }
         }
     }
@@ -268,8 +221,9 @@ ApplicationWindow {
             delegate: AccessibleButton {}
         }
         anchors.centerIn: parent
-        width: Math.min(420, root.width - 40)
-        height: Math.min(460, root.height - 40)
+        padding: 12
+        width: Math.min(480, root.width - 24)
+        height: Math.min(480, root.height - 24)
 
         property string currentPath: Platform.StandardPaths.writableLocation(Platform.StandardPaths.HomeLocation)
             .toString().replace("file://", "")
@@ -302,59 +256,80 @@ ApplicationWindow {
             spacing: 6
 
             Row {
+                id: localNavigation
                 width: parent.width
-                spacing: 4
+                spacing: 6
 
                 AccessibleButton {
-                    text: qsTr("\u2191 Up")
+                    id: upButton
+                    text: qsTr("Up")
+                    icon.name: "go-up"
                     enabled: localFolderDialog.currentPath !== "/"
                     onClicked: localFolderDialog.goUp()
                 }
 
                 Label {
                     text: localFolderDialog.currentPath
+                    textFormat: Text.PlainText
                     elide: Text.ElideMiddle
-                    width: parent.width - 180
+                    width: Math.max(0, parent.width - upButton.width - parent.spacing)
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }
 
             ListView {
+                id: localFolderList
                 width: parent.width
-                height: parent.height - (localFolderDialog.showNewFolderRow ? 170 : 130)
+                height: Math.max(0, parent.height - localNavigation.height - localSelectButton.height
+                    - (localFolderDialog.showNewFolderRow ? newFolderRow.height : newFolderButton.height)
+                    - 3 * parent.spacing)
                 clip: true
                 model: localFolderModel
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AlwaysOn; width: 14 }
+                ScrollBar.vertical: ScrollBar {}
 
                 delegate: ItemDelegate {
-                    width: ListView.view.width
+                    width: ListView.view.width - (localFolderList.ScrollBar.vertical.visible ? localFolderList.ScrollBar.vertical.width : 0)
                     text: fileName
+                    Accessible.name: qsTr("Open folder %1").arg(fileName)
+                    Accessible.onPressAction: {
+                        if (enabled)
+                            clicked()
+                    }
                     onClicked: localFolderDialog.enterFolder(fileName)
                 }
 
                 Label {
                     anchors.centerIn: parent
                     visible: localFolderModel.count === 0
-                    text: qsTr("No sub-folders here.")
-                    opacity: 0.6
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: qsTr("No subfolders here.")
                 }
             }
 
             Row {
+                id: newFolderRow
                 width: parent.width
                 visible: localFolderDialog.showNewFolderRow
                 spacing: 6
 
                 TextField {
                     id: newFolderNameField
-                    width: parent.width - 90
+                    width: Math.max(0, parent.width - createNewFolderButton.width - parent.spacing)
+                    Accessible.name: qsTr("New folder name")
                     placeholderText: qsTr("New folder name")
-                    onAccepted: createNewFolderButton.clicked()
+                    onAccepted: {
+                        if (createNewFolderButton.enabled)
+                            createNewFolderButton.clicked()
+                    }
                 }
                 AccessibleButton {
                     id: createNewFolderButton
                     text: qsTr("Create")
-                    width: 84
+                    enabled: newFolderNameField.text.trim().length > 0
+                        && newFolderNameField.text !== "." && newFolderNameField.text !== ".."
+                        && !newFolderNameField.text.includes("/")
                     onClicked: {
                         if (syncManager.createLocalFolder(localFolderDialog.currentPath, newFolderNameField.text)) {
                             localFolderDialog.enterFolder(newFolderNameField.text)
@@ -366,109 +341,32 @@ ApplicationWindow {
             }
 
             AccessibleButton {
+                id: newFolderButton
                 width: parent.width
                 text: qsTr("New folder\u2026")
                 visible: !localFolderDialog.showNewFolderRow
-                onClicked: localFolderDialog.showNewFolderRow = true
+                onClicked: {
+                    localFolderDialog.showNewFolderRow = true
+                    newFolderNameField.forceActiveFocus()
+                }
             }
 
             AccessibleButton {
+                id: localSelectButton
                 width: parent.width
                 text: qsTr("Select this folder")
                 onClicked: {
-                    localPathField.text = localFolderDialog.currentPath
+                    addDialog.setLocalPath(localFolderDialog.currentPath)
                     localFolderDialog.close()
                 }
             }
         }
     }
 
-    DriveFolderDialog {
-        id: driveFolderDialog
+    AddSyncFolderDialog {
+        id: addDialog
         backend: syncManager
         anchors.centerIn: parent
-        onFolderSelected: (folderId, folderPath) => {
-            driveFolderSelection.selectFolder(folderId, folderPath)
-        }
-    }
-
-    Dialog {
-        id: addDialog
-        onClosed: syncManager.cancelLocalFolderPicker()
-
-        Connections {
-            target: syncManager
-            function onLocalFolderPicked(path) {
-                if (addDialog.visible) localPathField.text = path
-            }
-            function onLocalPickerUnavailable() {
-                if (addDialog.visible) localFolderDialog.open()
-            }
-        }
-        objectName: "addFolderDialog"
-        title: qsTr("Add sync folder")
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        footer: DialogButtonBox {
-            Accessible.role: Accessible.Grouping
-            Accessible.name: addDialog.title
-            delegate: AccessibleButton {}
-        }
-        anchors.centerIn: parent
-        width: Math.min(420, root.width - 40)
-
-        onAccepted: {
-            syncManager.addFolder(
-                displayNameField.text,
-                driveFolderSelection.folderId,
-                driveFolderSelection.folderPath,
-                localPathField.text,
-                ownerUserField.text,
-                ownerGroupField.text,
-                true)
-            displayNameField.text = ""
-            driveFolderSelection.reset()
-            localPathField.text = ""
-        }
-
-        Column {
-            Accessible.role: Accessible.Dialog
-            Accessible.name: addDialog.title
-            width: parent.width
-            spacing: 6
-
-            Label { text: qsTr("Display name") }
-            TextField { id: displayNameField; width: parent.width; Accessible.name: qsTr("Display name") }
-
-            DriveFolderSelection {
-                id: driveFolderSelection
-                width: parent.width
-                onBrowseRequested: driveFolderDialog.open()
-            }
-
-            Label { text: qsTr("Local path") }
-            Row {
-                width: parent.width
-                spacing: 6
-                TextField {
-                    id: localPathField
-                    Accessible.name: qsTr("Local path")
-                    width: parent.width - 90
-                    placeholderText: qsTr("/home/user/GoogleDrive/Folder")
-                }
-                AccessibleButton {
-                    text: qsTr("Browse\u2026")
-                    width: 84
-                    enabled: !syncManager.localPickerLoading
-                    onClicked: syncManager.pickLocalFolderNative(localPathField.text)
-                }
-            }
-
-            Label { text: qsTr("Owner user (optional)") }
-            TextField { id: ownerUserField; width: parent.width; Accessible.name: qsTr("Owner user") }
-
-            Label { text: qsTr("Owner group (optional)") }
-            TextField { id: ownerGroupField; width: parent.width; Accessible.name: qsTr("Owner group") }
-        }
+        onLocalBrowserRequested: localFolderDialog.open()
     }
 }
