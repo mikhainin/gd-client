@@ -300,6 +300,11 @@ feature in packaged binaries.
   `Sync` but needs to be shared across `tokio::spawn`ed per-folder tasks.
   Pending local paths and replacement upload stages survive worker/daemon
   restarts. Removing a directory's mapping also removes descendant mappings.
+  Startup transactionally upgrades legacy `sync_pair_id` file mappings and
+  `sync_pair_state` page tokens without resetting sync history. If an earlier
+  startup already created `sync_folder_state`, its non-null tokens take
+  precedence; legacy tokens fill missing entries or null tokens. Existing
+  file metadata and indexes are retained, and a failed upgrade rolls back.
 - `ownership` — resolves configured owner user/group names to numeric
   uid/gid, falling back to the daemon process's user/group for empty or
   unresolved names, and applies them to synced files. Ownership failures
