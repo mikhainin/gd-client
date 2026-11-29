@@ -58,6 +58,12 @@ not a stale signed-in or signed-out claim; the authentication action is disabled
 until a current status is available. Asynchronous sign-in failures are delivered
 to the UI with a retry message. **Sign out** forgets the token and stops workers
 without removing configured folders.
+The daemon refreshes access tokens in the background even with this UI closed
+and no enabled folders. Days offline do not discard a valid refresh token:
+renewal retries after reconnect without browser consent. A revoked or
+server-expired refresh token still requires sign-in; Google's external
+**Testing** OAuth clients issue seven-day refresh tokens for Drive access.
+See the [daemon's OAuth setup](../gdrived/README.md#oauth-client-configuration).
 
 **Add folder…** accepts a display name, Drive selection, local path, and optional
 owner user/group, and always submits the new folder as enabled. Local Browse

@@ -470,6 +470,8 @@ pub enum ReqwestOAuthError {
     Reqwest(#[from] reqwest::Error),
     #[error("HTTP response body transfer failed")]
     Body(#[source] reqwest::Error),
+    #[error("OAuth server temporarily unavailable")]
+    Unavailable(#[source] reqwest::Error),
     #[error("invalid HTTP request/response: {0}")]
     Http(#[from] oauth2::http::Error),
 }
@@ -496,6 +498,13 @@ fn reqwest_http_client(
         Box::pin(async move {
             let request = reqwest::Request::try_from(request)?;
             let response = http_client.execute(request).await?;
+            if response.status().is_server_error()
+                || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+            {
+                response
+                    .error_for_status_ref()
+                    .map_err(|source| ReqwestOAuthError::Unavailable(source.without_url()))?;
+            }
 
             let mut builder = oauth2::http::Response::builder().status(response.status());
             for (name, value) in response.headers().iter() {

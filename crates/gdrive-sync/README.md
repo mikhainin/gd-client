@@ -79,7 +79,8 @@ feature in packaged binaries.
   are reconciled as obsolete, including failed uploads followed by a rename;
   pending remote deletions and unrelated errors remain outstanding. Status
   updates are generation-scoped. Initial sync retries connection failures and
-  timeouts (including OAuth refresh transport failures) after the configured
+  timeouts (including OAuth refresh transport failures), and OAuth 429/5xx
+  responses after the configured
   polling interval, with a five-second minimum. The starting change cursor
   is persisted before the first recursive pull and retained across retries and
   restarts, so deletions during a partial pull or retry wait are replayed
@@ -218,8 +219,20 @@ feature in packaged binaries.
   caches with unknown expiry). Concurrent operations share one refresh; tokens
   are persisted before installation. A sign-out or newer sign-in invalidates
   in-flight refreshes so they cannot overwrite or recreate the token cache.
+  `maintain_authentication` runs independently of folder workers: it checks
+  immediately and every 30 seconds, or when loaded-session authentication
+  changes. It renews tokens 30 seconds before expiry and refreshes renewable
+  caches with unknown expiry, even without an open UI or enabled folders.
+  It shares the existing refresh mutex, atomic persistence, and 20-second
+  overall renewal bound with foreground requests. Connection, timeout,
+  truncated-response, rate-limit, and server failures retain the refresh token
+  and retry indefinitely. Expiry is checked against wall-clock time, so an
+  access token expired for days can still be renewed after reconnect/restart;
+  there is no local offline-age limit. Confirmed revocation waits for a new
+  sign-in rather than repeatedly retrying an invalid grant. Bare tokens without
+  expiry/refresh metadata are left to foreground 401 handling.
   `is_authenticated`/`subscribe_authentication` expose loaded-session state.
-  Missing renewal credentials on an expired token, `invalid_grant`, or a second
+  Missing refresh tokens on an expired token, `invalid_grant`, or a second
   401 after renewal marks that session as requiring sign-in, without deleting
   its cache. Transport/timeouts and malformed responses do not sign the user
   out. Rejections are scoped to the session generation and access token, so late
