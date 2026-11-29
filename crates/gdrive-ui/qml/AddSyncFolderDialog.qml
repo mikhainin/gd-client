@@ -124,10 +124,15 @@ Dialog {
                 }
                 AccessibleButton {
                     id: localBrowseButton
+                    objectName: "browseLocalFoldersButton"
                     text: qsTr("Browse\u2026")
                     Accessible.name: qsTr("Browse local folders")
                     enabled: !dialog.backend.localPickerLoading
                     onClicked: dialog.backend.pickLocalFolderNative(localPathField.text)
+                    onActiveFocusChanged: {
+                        if (activeFocus)
+                            dialog.revealField(this)
+                    }
                 }
             }
             Label {
@@ -138,6 +143,7 @@ Dialog {
             Label { text: qsTr("Owner user (optional):") }
             TextField {
                 id: ownerUserField
+                objectName: "ownerUserField"
                 width: parent.width
                 Accessible.name: qsTr("Owner user")
                 onActiveFocusChanged: {

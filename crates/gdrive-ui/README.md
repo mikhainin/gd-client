@@ -100,9 +100,9 @@ text remains visible when an icon theme is absent. **Ctrl+N** opens Add;
 Toolbar and folder actions wrap at narrow widths. Rows use the system font size,
 palette text colors, literal folder names, and elided paths instead of fixed
 small fonts or red/green status labels. State is always expressed in words.
-The Add form scrolls focused fields, Drive Browse, and Advanced controls into view
-in short windows, and Drive breadcrumbs scroll horizontally
-instead of overlapping content. Controls use implicit sizes and consistent
+The Add form scrolls focused fields, both Browse buttons, and Advanced controls
+into view in short windows. Drive breadcrumbs scroll horizontally instead of
+overlapping content. Controls use implicit sizes and consistent
 6-pixel within-group / 12-pixel between-group spacing. The main window mirrors
 its layout for right-to-left locales. Cancel and the existing native/local
 folder-picker workflows are retained; this is not a Kirigami redesign.

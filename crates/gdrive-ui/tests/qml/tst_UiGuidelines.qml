@@ -223,6 +223,29 @@ TestCase {
         clicks.target = null
     }
 
+    function test_local_browse_scrolls_into_view_on_reverse_tab() {
+        var dialog = openAdd()
+        dialog.height = 220
+        dialog.font.pointSize = 18
+        var scroll = findChild(dialog, "addFolderFormScroll")
+        var browse = findChild(dialog, "browseLocalFoldersButton")
+        waitForRendering(browse)
+        findChild(dialog, "ownerGroupField").forceActiveFocus()
+        keyClick(Qt.Key_Tab, Qt.ShiftModifier)
+        verify(findChild(dialog, "ownerUserField").activeFocus)
+        verify(browse.mapToItem(scroll, 0, 0).y < 0,
+               "Browse should initially be above the viewport")
+        keyClick(Qt.Key_Tab, Qt.ShiftModifier)
+        verify(browse.activeFocus)
+        tryVerify(() => {
+            var y = browse.mapToItem(scroll, 0, 0).y
+            return y >= 0 && y + browse.height <= scroll.availableHeight + 1
+        })
+        dialog.standardButton(Dialog.Cancel).Accessible.pressAction()
+        tryCompare(dialog, "visible", false)
+        compare(backend.submissions.length, 0)
+    }
+
     function test_list_injects_folder_data_into_required_delegate_property() {
         var list = createTemporaryObject(listComponent, testCase)
         verify(list !== null)
