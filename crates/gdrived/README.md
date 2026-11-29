@@ -105,9 +105,15 @@ Idle background workers and empty polling are not active file sync. Errors
 survive unrelated successes and clear only when affected work recovers or
 the folder is explicitly stopped/restarted.
 
-`IsAuthenticated` checks for a parseable cached token, not whether Google still
-accepts it; it does not validate or refresh credentials. Cache read/parse
-failures return a D-Bus error. Adding or enabling folders can start workers
+`IsAuthenticated` reads the engine's loaded session, not the presence of a
+cache file. A missing/empty token, expired credentials without a refresh token,
+Google's `invalid_grant`, or a second HTTP 401 after refresh reports signed out.
+Confirmed rejection emits `AuthenticationChanged(false)` even if the private
+cache is retained. An offline connection or timeout does not invalidate the
+session or discard its refresh token. The method itself performs no network
+or cache I/O; it does not proactively validate an otherwise untested token.
+Startup cache read/parse failures remain signed out until a new sign-in.
+Adding or enabling folders can start workers
 even while signed out; this does not authenticate them.
 
 The OAuth flow has a ten-minute overall deadline, and a duplicate `SignIn`
@@ -137,7 +143,9 @@ Cached OAuth expiry and refresh tokens are retained at startup and after sign-in
 All Drive calls renew expired credentials automatically, persist renewed tokens,
 and retry an unauthorized request once. OAuth client credentials are needed for
 refresh as well as initial sign-in, using the same runtime/build-time sources.
-Revoked or missing refresh tokens return an actionable sign-out/sign-in error.
+Revoked or missing refresh tokens return an actionable sign-in error and update
+the UI's authentication state. A successful new sign-in replaces the rejected
+session without needing a separate sign-out.
 Such sessions need one fresh browser consent; token refresh cannot repair a
 revoked grant. Interactive sign-in requests offline access for a renewable session.
 

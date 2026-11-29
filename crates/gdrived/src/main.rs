@@ -57,13 +57,14 @@ async fn main() -> anyhow::Result<()> {
     let state_db_path = gdrive_common::paths::sync_state_db_file()?;
     let state_db = StateDb::open(&state_db_path)?;
 
-    let authenticated = cached_token.is_some();
     let engine = SyncEngine::new(config.clone(), state_db, String::new());
     if let Some(token) = cached_token {
         engine.restore_token(token, auth::default_token_path()?);
     }
+    let authenticated = engine.is_authenticated();
     let mut events = engine.subscribe();
     let status_changes = engine.subscribe_status();
+    let authentication_changes = engine.subscribe_authentication();
     let service = dbus_service::GDriveService::new(
         config,
         config_path,
@@ -90,6 +91,13 @@ async fn main() -> anyhow::Result<()> {
         connection.clone(),
         status_changes,
     ));
+    let authentication_service = service.clone();
+    let authentication_connection = connection.clone();
+    tokio::spawn(async move {
+        authentication_service
+            .forward_authentication(authentication_connection, authentication_changes)
+            .await;
+    });
     tokio::spawn(async move {
         loop {
             match events.recv().await {

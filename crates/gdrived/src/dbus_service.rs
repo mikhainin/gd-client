@@ -81,6 +81,28 @@ pub struct GDriveService {
 }
 
 impl GDriveService {
+    pub async fn forward_authentication(
+        &self,
+        connection: zbus::Connection,
+        mut changes: tokio::sync::watch::Receiver<bool>,
+    ) {
+        while changes.changed().await.is_ok() {
+            let _state = self.state.lock().await;
+            changes.borrow_and_update();
+            Self::notify(
+                "AuthenticationChanged",
+                connection.emit_signal(
+                    None::<&str>,
+                    gdrive_common::dbus_api::OBJECT_PATH,
+                    "org.gclient.GDrive1",
+                    "AuthenticationChanged",
+                    &(self.engine.is_authenticated(),),
+                ),
+            )
+            .await;
+        }
+    }
+
     pub async fn forward_status(
         connection: zbus::Connection,
         mut changes: tokio::sync::watch::Receiver<u64>,
@@ -456,13 +478,10 @@ impl GDriveService {
         Ok(())
     }
 
-    /// Returns whether a Google account is currently authenticated (i.e. a
-    /// cached OAuth token exists).
+    /// Reports the loaded session, including confirmed credential rejection.
     async fn is_authenticated(&self) -> zbus::fdo::Result<bool> {
         let _state = self.state.lock().await;
-        let token = auth::load_token(&self.token_path)
-            .map_err(|e| zbus::fdo::Error::Failed(format!("failed to load cached token: {e}")))?;
-        Ok(token.is_some())
+        Ok(self.engine.is_authenticated())
     }
 
     /// Starts the interactive Google OAuth sign-in flow in the background
@@ -646,6 +665,89 @@ mod tests {
             refresh_token: None,
             expires_at: None,
         }
+    }
+
+    #[tokio::test]
+    async fn authentication_status_tracks_rejected_session_not_retained_cache() {
+        let fixture = Fixture::new(AppConfig::default());
+        let mut expired = token();
+        expired.expires_at = Some(0);
+        fixture
+            .service
+            .engine
+            .save_token(expired, &fixture.service.token_path)
+            .unwrap();
+        assert!(fixture.service.is_authenticated().await.unwrap());
+        assert!(matches!(
+            fixture.service.list_drive_folders("root".into()).await,
+            Err(zbus::fdo::Error::AccessDenied(_))
+        ));
+        assert!(!fixture.service.is_authenticated().await.unwrap());
+        assert!(fixture.service.token_path.exists());
+        fixture
+            .service
+            .engine
+            .save_token(token(), &fixture.service.token_path)
+            .unwrap();
+        assert!(fixture.service.is_authenticated().await.unwrap());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated bus: dbus-run-session -- env GDRIVE_UI_TEST_BUS=1 cargo test -p gdrived -- --ignored"]
+    async fn rejected_credentials_emit_authentication_loss_without_deleting_cache() {
+        use zbus::export::futures_core::Stream;
+
+        assert_eq!(std::env::var("GDRIVE_UI_TEST_BUS").as_deref(), Ok("1"));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let fixture = Fixture::new(AppConfig::default());
+            let mut expired = token();
+            expired.expires_at = Some(0);
+            fixture
+                .service
+                .engine
+                .save_token(expired, &fixture.service.token_path)
+                .unwrap();
+            let connection = zbus::connection::Builder::session()
+                .method_timeout(Duration::from_secs(2))
+                .name(gdrive_common::dbus_api::BUS_NAME)
+                .serve_at(
+                    gdrive_common::dbus_api::OBJECT_PATH,
+                    fixture.service.clone(),
+                )
+                .build()
+                .await
+                .unwrap();
+            let proxy = gdrive_common::dbus_api::GDrive1Proxy::new(&connection)
+                .await
+                .unwrap();
+            let mut signals = proxy.receive_authentication_changed().await.unwrap();
+            let service = fixture.service.clone();
+            let changes = fixture.service.engine.subscribe_authentication();
+            let forwarder = tokio::spawn(async move {
+                service.forward_authentication(connection, changes).await;
+            });
+            assert!(proxy.list_drive_folders("root").await.is_err());
+            let signal = std::future::poll_fn(|cx| std::pin::Pin::new(&mut signals).poll_next(cx))
+                .await
+                .unwrap();
+            assert!(!signal.args().unwrap().authenticated);
+            assert!(!proxy.is_authenticated().await.unwrap());
+            assert!(fixture.service.token_path.exists());
+            fixture
+                .service
+                .engine
+                .save_token(token(), &fixture.service.token_path)
+                .unwrap();
+            let signal = std::future::poll_fn(|cx| std::pin::Pin::new(&mut signals).poll_next(cx))
+                .await
+                .unwrap();
+            assert!(signal.args().unwrap().authenticated);
+            assert!(proxy.is_authenticated().await.unwrap());
+            forwarder.abort();
+            assert!(forwarder.await.unwrap_err().is_cancelled());
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -1225,7 +1327,11 @@ mod tests {
         assert_eq!(std::env::var("GDRIVE_UI_TEST_BUS").as_deref(), Ok("1"));
         tokio::time::timeout(Duration::from_secs(5), async {
             let fixture = Fixture::new(AppConfig::default());
-            auth::save_token(&fixture.service.token_path, &token()).unwrap();
+            fixture
+                .service
+                .engine
+                .save_token(token(), &fixture.service.token_path)
+                .unwrap();
             let task = tokio::spawn(std::future::pending::<()>());
             {
                 let mut state = fixture.service.state.lock().await;

@@ -227,6 +227,7 @@ pub mod qobject {
         #[qproperty(QString, status_message, cxx_name = "statusMessage")]
         #[qproperty(bool, connected)]
         #[qproperty(bool, authenticated)]
+        #[qproperty(bool, authentication_known, cxx_name = "authenticationKnown")]
         #[qproperty(bool, dark_mode, cxx_name = "darkMode")]
         #[qproperty(bool, busy)]
         #[qproperty(bool, refreshing)]
@@ -330,6 +331,7 @@ pub struct SyncManagerRust {
     status_message: QString,
     connected: bool,
     authenticated: bool,
+    authentication_known: bool,
     dark_mode: bool,
     busy: bool,
     refreshing: bool,
@@ -361,6 +363,7 @@ impl Default for SyncManagerRust {
             status_message: QString::default(),
             connected: false,
             authenticated: false,
+            authentication_known: false,
             dark_mode: false,
             busy: false,
             refreshing: false,
@@ -435,6 +438,7 @@ impl qobject::SyncManager {
                         let revision = object.authentication_revision.wrapping_add(1);
                         object.as_mut().rust_mut().authentication_revision = revision;
                         object.as_mut().set_authenticated(authenticated);
+                        object.as_mut().set_authentication_known(true);
                         if object.waiting_for_sign_in {
                             object.as_mut().rust_mut().operation_message = None;
                             object.as_mut().rust_mut().waiting_for_sign_in = false;
@@ -449,8 +453,10 @@ impl qobject::SyncManager {
                     }
                     AuthenticationEvent::Unavailable => {
                         object.as_mut().rust_mut().authentication_ready = false;
+                        object.as_mut().set_authentication_known(false);
                         object.as_mut().fail_sign_in(
-                            "Authentication connection interrupted. Please sign in again.".into(),
+                            "Authentication connection interrupted. Check the daemon and retry."
+                                .into(),
                         );
                     }
                 }
@@ -532,6 +538,7 @@ impl qobject::SyncManager {
                         match authenticated {
                             Ok(authenticated) => {
                                 object.as_mut().set_authenticated(authenticated);
+                                object.as_mut().set_authentication_known(true);
                                 if authenticated && object.waiting_for_sign_in {
                                     object.as_mut().rust_mut().operation_message = None;
                                     object.as_mut().rust_mut().waiting_for_sign_in = false;
@@ -540,6 +547,7 @@ impl qobject::SyncManager {
                             }
                             Err(error) => {
                                 tracing::warn!("authentication status unavailable: {error}");
+                                object.as_mut().set_authentication_known(false);
                                 authentication_error = Some(error);
                             }
                         }
@@ -559,6 +567,7 @@ impl qobject::SyncManager {
                 }
                 Err(error) => {
                     object.as_mut().set_connected(false);
+                    object.as_mut().set_authentication_known(false);
                     object.as_mut().set_status_message(QString::from(&error));
                 }
             }

@@ -48,10 +48,16 @@ only presentation and pending-request state.
 
 **Sign in…** asks the daemon to start browser consent; startup never starts
 sign-in itself. The five-second control deadline covers starting that flow,
-not completing consent. Authentication means a cached token exists, not that
-Google has just validated it. Asynchronous sign-in failures are currently
-reported in daemon logs, not delivered as a UI error. **Sign out** forgets the
-token and stops workers without removing configured folders.
+not completing consent. Authentication reflects the daemon's loaded session,
+including confirmed credential rejection, not merely a token file's presence.
+The window and tray show **Signed out - sign in to resume syncing** after
+rejection; enabled folder rows no longer claim to be syncing while signed out.
+Offline failures retain the renewable session and appear as sync errors, not
+sign-out. Unknown authentication shows **Authentication status unavailable**,
+not a stale signed-in or signed-out claim; the authentication action is disabled
+until a current status is available. Asynchronous sign-in failures are delivered
+to the UI with a retry message. **Sign out** forgets the token and stops workers
+without removing configured folders.
 
 **Add folder…** accepts a display name, Drive selection, local path, and optional
 owner user/group, and always submits the new folder as enabled. Local Browse
@@ -101,7 +107,7 @@ desktop-file identity both use `org.gclient.gdrive-ui`. This also associates
 Wayland windows with the launcher. Title-bar icons remain compositor-dependent;
 some desktops deliberately do not show them.
 
-Only the tray changes with sync status. Disconnected/signed-out takes precedence
+The tray and window status label reflect sync status. Disconnected/signed-out takes precedence
 over sync errors, then syncing, then idle. Syncing means initial reconciliation
 or actual upload/download/change application, not an idle watcher, empty remote
 poll, folder browser, or UI operation. Error and disconnected variants have
@@ -139,8 +145,9 @@ next action, rather than being immediately replaced by the folder count.
 Folder switches remain bound to the backend state while a change is pending
 or fails, including changes requested through accessibility. A successful folder
 snapshot remains visible and connected even if its separate authentication read
-fails or times out; the previous authentication state is retained and the status
-reports that failure. Both reads share the same five-second overall deadline.
+fails or times out; the previous authentication value is retained internally but
+presentation explicitly marks it unknown and reports the failure. Both reads
+share the same five-second overall deadline.
 `AuthenticationChanged` signals update sign-in/out state immediately and
 invalidate older snapshots. Each `SyncManager` owns one cancellable subscription;
 daemon ownership changes replace it, and transport failures retry after three
@@ -188,6 +195,9 @@ picker or submitting settings; picker child lifecycle is covered by unit tests.
 The stateful loopback Drive checks the synthetic bearer token and exercises
 initial download, a watched local modification/upload, an injected HTTP 503
 shown through the UI's sync-error state, remote download retry, and idle recovery.
+It then injects a 401 for the synthetic nonrefreshable session and verifies that
+the actual window, authentication action, folder row, and tray show signed out
+without deleting the token cache.
 It accepts both legacy replacement Trash and retained-history rename requests;
 this is an integration smoke, not a replacement-retention policy assertion.
 

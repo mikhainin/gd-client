@@ -89,6 +89,7 @@ ApplicationWindow {
         id: trayPresentation
         connected: syncManager.connected
         authenticated: syncManager.authenticated
+        authenticationKnown: syncManager.authenticationKnown
         syncState: syncManager.syncState
         syncError: syncManager.syncError
     }
@@ -142,8 +143,9 @@ ApplicationWindow {
             }
 
             AccessibleButton {
-                text: syncManager.authenticated ? qsTr("Sign out") : qsTr("Sign in\u2026")
-                enabled: !syncManager.busy
+                text: !syncManager.authenticationKnown ? qsTr("Account status\u2026")
+                    : syncManager.authenticated ? qsTr("Sign out") : qsTr("Sign in\u2026")
+                enabled: syncManager.connected && syncManager.authenticationKnown && !syncManager.busy
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: syncManager.authenticated ? syncManager.signOut() : syncManager.signIn()
             }
@@ -171,7 +173,7 @@ ApplicationWindow {
         spacing: 8
 
         Label {
-            text: syncManager.statusMessage || ""
+            text: trayPresentation.tooltip.split("\n")[0] + (syncManager.statusMessage ? "\n" + syncManager.statusMessage : "")
             width: parent.width
             wrapMode: Text.WordWrap
         }
@@ -179,7 +181,7 @@ ApplicationWindow {
         ListView {
             id: folderList
             width: parent.width
-            height: parent.height - 30
+            height: Math.max(0, parent.height - y)
             clip: true
             model: root.folders
             spacing: 4
@@ -215,8 +217,12 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: modelData.running ? qsTr("syncing") : (modelData.enabled ? qsTr("starting\u2026") : qsTr("paused"))
-                        color: modelData.running ? "green" : (modelData.enabled ? "orange" : "gray")
+                        text: !modelData.enabled ? qsTr("paused")
+                            : !syncManager.connected || !syncManager.authenticationKnown ? qsTr("status unavailable")
+                            : !syncManager.authenticated ? qsTr("signed out")
+                            : modelData.running ? qsTr("syncing") : qsTr("starting\u2026")
+                        color: !modelData.enabled ? "gray"
+                            : syncManager.connected && syncManager.authenticationKnown && syncManager.authenticated && modelData.running ? "green" : "orange"
                         anchors.verticalCenter: parent.verticalCenter
                     }
 

@@ -31,6 +31,7 @@ struct TokenState {
     token: StoredToken,
     path: Option<PathBuf>,
     generation: u64,
+    reauthentication_required: bool,
 }
 
 impl TokenState {
@@ -43,6 +44,7 @@ impl TokenState {
             },
             path: None,
             generation: 0,
+            reauthentication_required: false,
         }
     }
 
@@ -50,6 +52,11 @@ impl TokenState {
         self.generation = self.generation.wrapping_add(1);
         self.token = token;
         self.path = path;
+        self.reauthentication_required = false;
+    }
+
+    fn authenticated(&self) -> bool {
+        !self.token.access_token.is_empty() && !self.reauthentication_required
     }
 }
 
@@ -57,6 +64,7 @@ pub struct DriveClient {
     http: reqwest::Client,
     oauth_http: reqwest::Client,
     tokens: RwLock<TokenState>,
+    authentication: tokio::sync::watch::Sender<bool>,
     refresh: tokio::sync::Mutex<()>,
     oauth_config: Option<OAuthConfig>,
     token_endpoint: String,
@@ -124,10 +132,13 @@ pub struct Change {
 
 impl DriveClient {
     pub fn new(access_token: impl Into<String>) -> Self {
+        let tokens = TokenState::new(access_token.into());
+        let (authentication, _) = tokio::sync::watch::channel(tokens.authenticated());
         let client = Self {
             http: http_client(CONNECT_TIMEOUT, REQUEST_TIMEOUT),
             oauth_http: auth::refresh_http_client().expect("failed to construct OAuth HTTP client"),
-            tokens: RwLock::new(TokenState::new(access_token.into())),
+            tokens: RwLock::new(tokens),
+            authentication,
             refresh: tokio::sync::Mutex::new(()),
             oauth_config: OAuthConfig::from_env(),
             token_endpoint: auth::GOOGLE_TOKEN_URL.into(),
@@ -167,12 +178,16 @@ impl DriveClient {
     /// token invalidates refreshes in flight; OAuth sessions use save/restore.
     pub fn set_access_token(&self, access_token: impl Into<String>) {
         let token = TokenState::new(access_token.into()).token;
-        self.tokens.write().unwrap().replace(token, None);
+        let mut state = self.tokens.write().unwrap();
+        state.replace(token, None);
+        self.publish_authentication(&state);
     }
 
     /// Restores refresh metadata from the existing cache without rewriting it.
     pub fn restore_token(&self, token: StoredToken, path: PathBuf) {
-        self.tokens.write().unwrap().replace(token, Some(path));
+        let mut state = self.tokens.write().unwrap();
+        state.replace(token, Some(path));
+        self.publish_authentication(&state);
     }
 
     /// Persists and replaces a session atomically with respect to token refresh.
@@ -180,7 +195,38 @@ impl DriveClient {
         let mut state = self.tokens.write().unwrap();
         auth::save_token(path, &token)?;
         state.replace(token, Some(path.to_owned()));
+        self.publish_authentication(&state);
         Ok(())
+    }
+
+    pub fn is_authenticated(&self) -> bool {
+        self.tokens.read().unwrap().authenticated()
+    }
+
+    pub fn subscribe_authentication(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.authentication.subscribe()
+    }
+
+    fn publish_authentication(&self, state: &TokenState) {
+        self.authentication.send_if_modified(|authenticated| {
+            let next = state.authenticated();
+            if *authenticated == next {
+                return false;
+            }
+            *authenticated = next;
+            true
+        });
+    }
+
+    fn reject_token(&self, rejected: &TokenState) {
+        let mut state = self.tokens.write().unwrap();
+        // A response from an old request cannot invalidate a newer session/token.
+        if state.generation == rejected.generation
+            && state.token.access_token == rejected.token.access_token
+        {
+            state.reauthentication_required = true;
+            self.publish_authentication(&state);
+        }
     }
 
     async fn access_token(&self, rejected: Option<&TokenState>) -> Result<TokenState, SyncError> {
@@ -202,6 +248,9 @@ impl DriveClient {
             {
                 return Err(SyncError::NotAuthenticated);
             }
+            if state.reauthentication_required {
+                return Err(SyncError::ReauthenticationRequired);
+            }
             Ok(state.token.needs_refresh()
                 || rejected.is_some_and(|old| old.token.access_token == state.token.access_token))
         };
@@ -220,6 +269,7 @@ impl DriveClient {
             .as_ref()
             .is_none_or(|token| token.is_empty())
         {
+            self.reject_token(&snapshot);
             return Err(SyncError::ReauthenticationRequired);
         }
         let config = self.oauth_config.as_ref().ok_or_else(|| SyncError::OAuth(
@@ -237,7 +287,12 @@ impl DriveClient {
             &self.token_endpoint,
             self.oauth_http.clone(),
         )
-        .await?;
+        .await
+        .inspect_err(|error| {
+            if matches!(error, SyncError::ReauthenticationRequired) {
+                self.reject_token(&snapshot);
+            }
+        })?;
         let mut state = self.tokens.write().unwrap();
         // Sign-out or a newer sign-in must win over a refresh already in flight.
         if state.generation != snapshot.generation {
@@ -264,10 +319,15 @@ impl DriveClient {
             SyncError::OAuth("Drive request cannot be replayed after authentication failed".into())
         })?;
         let refreshed = self.access_token(Some(&token)).await?;
-        Ok(retry
+        let response = retry
             .bearer_auth(&refreshed.token.access_token)
             .send()
-            .await?)
+            .await?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            self.reject_token(&refreshed);
+            return Err(SyncError::ReauthenticationRequired);
+        }
+        Ok(response)
     }
 
     /// Lists the direct (non-trashed) children of a Drive folder.
@@ -828,6 +888,7 @@ pub(crate) mod tests {
                 http: http_client(Duration::from_secs(1), request_timeout),
                 oauth_http: auth::refresh_http_client().unwrap(),
                 tokens: RwLock::new(TokenState::new("test-token".into())),
+                authentication: tokio::sync::watch::channel(true).0,
                 refresh: tokio::sync::Mutex::new(()),
                 oauth_config: Some(OAuthConfig {
                     client_id: "fixture-client".into(),
@@ -970,6 +1031,7 @@ pub(crate) mod tests {
             client.list_child_folders("root").await,
             Err(SyncError::ReauthenticationRequired)
         ));
+        assert!(!client.is_authenticated());
         let requests: Vec<_> = server.requests.try_iter().collect();
         assert_eq!(requests.len(), 3);
         assert!(requests[0].starts_with("GET /files?"));
@@ -1002,6 +1064,7 @@ pub(crate) mod tests {
             client.list_child_folders("root").await,
             Err(SyncError::ReauthenticationRequired)
         ));
+        assert!(!client.is_authenticated());
         assert!(server.requests.try_iter().next().is_none());
     }
 
@@ -1023,6 +1086,13 @@ pub(crate) mod tests {
             let error = client.list_child_folders("root").await.unwrap_err();
             if status == 400 {
                 assert!(matches!(error, SyncError::ReauthenticationRequired));
+                assert!(!client.is_authenticated());
+                assert!(matches!(
+                    client.list_child_folders("root").await,
+                    Err(SyncError::ReauthenticationRequired)
+                ));
+            } else {
+                assert!(client.is_authenticated());
             }
             assert!(!error.to_string().contains("fixture-sensitive-body"));
             assert_eq!(
@@ -1030,6 +1100,58 @@ pub(crate) mod tests {
                 "stale-token"
             );
             assert_eq!(server.requests.try_iter().count(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn late_credential_rejection_cannot_sign_out_a_new_session() {
+        for reject_refresh in [true, false] {
+            let replies = if reject_refresh {
+                vec![Reply {
+                    status: 400,
+                    body_delay: Duration::from_millis(100),
+                    ..Reply::json(r#"{"error":"invalid_grant"}"#)
+                }]
+            } else {
+                vec![
+                    Reply::error(401),
+                    Reply::json(REFRESH_REPLY),
+                    Reply {
+                        body_delay: Duration::from_millis(100),
+                        ..Reply::error(401)
+                    },
+                ]
+            };
+            let request_count = replies.len();
+            let server = Server::start(replies);
+            let client = server.normal_client();
+            let cache = Cache::new(&client, reject_refresh.then_some(0));
+            let replace_session = async {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut seen = 0;
+                while seen < request_count {
+                    seen += server.requests.try_iter().count();
+                    assert!(Instant::now() < deadline, "request never started");
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                client
+                    .save_token(
+                        StoredToken {
+                            access_token: "new-session".into(),
+                            refresh_token: Some("new-refresh".into()),
+                            expires_at: Some(i64::MAX),
+                        },
+                        &cache.0,
+                    )
+                    .unwrap();
+            };
+            let (result, ()) = tokio::join!(client.list_child_folders("root"), replace_session);
+            assert!(matches!(result, Err(SyncError::ReauthenticationRequired)));
+            assert!(client.is_authenticated());
+            assert_eq!(
+                auth::load_token(&cache.0).unwrap().unwrap().access_token,
+                "new-session"
+            );
         }
     }
 
