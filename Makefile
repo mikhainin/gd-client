@@ -2,7 +2,8 @@
 #
 # Targets:
 #   make build     - build all workspace crates in release mode
-#   make test      - run the workspace test suite
+#   make test      - run the workspace test suite and production release startup smoke
+#   make smoke     - build release binaries and run the no-action UI startup smoke
 #   make deb       - build .deb packages for gdrived and gdrive-ui (via cargo-deb)
 #   make install   - install the built .deb packages (prints the sudo command; see note below)
 #   make uninstall - remove the installed packages (prints the sudo command)
@@ -22,23 +23,27 @@ CARGO ?= cargo
 DEB_DIR := target/debian
 PACKAGES := gdrived gdrive-ui
 
-.PHONY: all build test deb install uninstall clean help
+.PHONY: all build test smoke deb install uninstall clean help
 
 all: build
 
 help:
-	@echo "Available targets: build, test, deb, install, uninstall, clean"
+	@echo "Available targets: build, test, smoke, deb, install, uninstall, clean"
 
 build:
 	$(CARGO) build --workspace --release
 
 test:
 	$(CARGO) test --workspace
+	$(MAKE) smoke
 
-deb: build
+smoke: build
+	./scripts/smoke-ui-startup.py --bin target/release/gdrive-ui
+
+deb: smoke
 	@for pkg in $(PACKAGES); do \
 		echo "==> building .deb for $$pkg"; \
-		$(CARGO) deb -p $$pkg --no-build || exit 1; \
+		$(CARGO) deb -p $$pkg --no-build --no-strip --no-separate-debug-symbols || exit 1; \
 	done
 	@echo
 	@echo "Built packages:"

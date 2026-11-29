@@ -39,6 +39,7 @@ This is a Rust workspace. See the [README](README.md) for building and running i
 
 ## Verifying the Qt/QML UI visually
 
+- The ordinary no-action UI startup smoke must always run: `cargo test --workspace` includes it, while `make test` also checks the release binary and `make deb` requires the release smoke before packaging. Keep compiled QML caching enabled in this test; see the [UI testing instructions](crates/gdrive-ui/README.md#ui-testing) for isolation and prerequisites.
 - Use the repository's [gdrive-ui-testing skill](.github/skills/gdrive-ui-testing/SKILL.md) through its dedicated executable for semantic Qt UI interaction through AT-SPI and the skill's display-independent Qt Quick tests. These toolkit tests are not application regression tests; see the [UI testing instructions](crates/gdrive-ui/README.md#ui-testing) for application tests and the optional isolated full-application smoke. Launch owned accessibility test instances with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`; do not assume X11 is available or change real sync-folder settings during smoke tests.
 - If any testing tool or package is missing, give the user its exact installation command and wait for them to install it; do not install it yourself.
 - To screenshot the running `gdrive-ui` window, do not try to raise/focus it via `wmctrl`/`xdotool`/KWin scripting - just run `sleep 5 && spectacle -a -b -n -o /path/to/file.png` right after launching it, which captures the active window directly (`-a`), in the background (`-b`), with no capture-start sound (`-n`).

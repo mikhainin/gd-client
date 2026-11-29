@@ -3,6 +3,8 @@
 #include "cxx-qt-lib/qcoreapplication.h"
 #include <QApplication>
 #include <QMenu>
+#include <QQmlApplicationEngine>
+#include <QWindow>
 #include <memory>
 
 inline std::unique_ptr<QGuiApplication> createWidgetApplication(const QVector<QByteArray>& args)
@@ -21,4 +23,12 @@ inline bool verifyTrayMenu()
     QObject::connect(action, &QAction::triggered, [&triggered] { triggered = true; });
     action->trigger();
     return triggered;
+}
+
+inline bool hasVisibleWindow(const QQmlApplicationEngine& engine)
+{
+    for (auto* root : engine.rootObjects())
+        if (auto* window = qobject_cast<QWindow*>(root); window && window->isVisible())
+            return true;
+    return false;
 }

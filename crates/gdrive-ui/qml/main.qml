@@ -73,7 +73,7 @@ ApplicationWindow {
 
     SyncManager {
         id: syncManager
-        Component.onCompleted: initialize()
+        Component.onCompleted: syncManager.initialize()
     }
 
     // Polls folder status and provides an authentication fallback for older

@@ -8,9 +8,13 @@ mod ffi {
         include!("cxx-qt-lib/core/qvector/qvector_QByteArray.h");
         type QVector_QByteArray = cxx_qt_lib::QVector<cxx_qt_lib::QByteArray>;
         type QGuiApplication = cxx_qt_lib::QGuiApplication;
+        type QQmlApplicationEngine = cxx_qt_lib::QQmlApplicationEngine;
 
         #[rust_name = "create_application"]
         fn createWidgetApplication(args: &QVector_QByteArray) -> UniquePtr<QGuiApplication>;
+
+        #[rust_name = "has_visible_window"]
+        fn hasVisibleWindow(engine: &QQmlApplicationEngine) -> bool;
 
         #[allow(dead_code)]
         #[rust_name = "verify_tray_menu"]
@@ -24,6 +28,10 @@ pub fn new() -> cxx::UniquePtr<QGuiApplication> {
         args.append(QByteArray::from(arg.as_bytes()));
     }
     ffi::create_application(&args)
+}
+
+pub fn has_visible_window(engine: &cxx_qt_lib::QQmlApplicationEngine) -> bool {
+    ffi::has_visible_window(engine)
 }
 
 #[allow(dead_code)]
