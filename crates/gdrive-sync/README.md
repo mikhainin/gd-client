@@ -335,7 +335,16 @@ tokens, metadata, pending upload stages, and queue revisions.
 | 4 | Remote MIME types |
 | 5 | File-mapping identity versions |
 
-New databases run the same migrations as old databases. Startup reads
+New databases run the same migrations as old databases. Every opener first
+acquires an exclusive OS file lock on `<canonical-database-path>.startup-lock`,
+with a five-second bounded wait. The lock serializes version validation,
+SQLite settings changes (including the WAL switch), and migrations across
+connections and processes, including symlink aliases. It is released on success
+or error; contention timeouts retain their classification and error source.
+The private, empty lock file remains on disk: never unlink it while openers may
+be running, since replacing its inode would split the lock.
+
+Startup reads
 `PRAGMA user_version` under an immediate transaction's write lock, applies
 each missing version in order, and updates the version within that transaction.
 All schema changes and version updates commit together; a failure rolls back
@@ -345,8 +354,10 @@ version. Reopening a current database does not replay migrations.
 Negative or newer-than-supported versions are rejected explicitly before
 changing database settings, schema, or data. An older app cannot safely
 interpret a future schema; use an app release that supports it rather than
-resetting the version or deleting sync history. Startup rechecks the version
-under the transaction lock so concurrent openers cannot replay completed steps.
+resetting the version or deleting sync history. All future application versions
+must use the same startup lock before changing settings or schema. Startup also
+rechecks the version under the transaction lock so concurrent openers cannot
+replay completed steps.
 
 ## Current limitations
 

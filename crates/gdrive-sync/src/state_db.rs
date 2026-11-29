@@ -27,20 +27,11 @@ impl StateDb {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)?;
-        migrations::check_version(&conn)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        let db = Self {
+        let mut conn = Connection::open(path)?;
+        migrations::initialize(&mut conn, path, std::time::Duration::from_secs(5))?;
+        Ok(Self {
             conn: Mutex::new(conn),
-        };
-        db.migrate()?;
-        Ok(db)
-    }
-
-    fn migrate(&self) -> Result<(), SyncError> {
-        migrations::migrate(&mut self.conn.lock().unwrap())
+        })
     }
 
     pub fn get_page_token(&self, sync_folder_id: Uuid) -> Result<Option<String>, SyncError> {

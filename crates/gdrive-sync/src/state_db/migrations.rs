@@ -1,6 +1,11 @@
 //! Append-only schema history. Entry N upgrades schema N to N + 1.
 //! Never change, reorder, or remove a released migration.
 
+use std::fs::{File, TryLockError};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::SyncError;
@@ -16,7 +21,50 @@ const MIGRATIONS: [Migration; 5] = [
 ];
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
-pub(super) fn check_version(conn: &Connection) -> Result<i64, SyncError> {
+pub(super) fn initialize(
+    conn: &mut Connection,
+    path: &Path,
+    lock_timeout: Duration,
+) -> Result<(), SyncError> {
+    // SQLite cannot switch journal mode inside the migration transaction.
+    let _startup_lock = startup_lock(path, lock_timeout)?;
+    check_version(conn)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    migrate(conn)
+}
+
+fn startup_lock(path: &Path, wait: Duration) -> Result<File, SyncError> {
+    let mut lock_path = std::fs::canonicalize(path)?.into_os_string();
+    lock_path.push(".startup-lock");
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(lock_path)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+            Err(source @ TryLockError::WouldBlock) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(SyncError::Timeout {
+                        operation: "waiting for the SQLite startup lock",
+                        source: Box::new(source),
+                    });
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(25)));
+            }
+        }
+    }
+}
+
+fn check_version(conn: &Connection) -> Result<i64, SyncError> {
     let version = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if !(0..=SCHEMA_VERSION).contains(&version) {
         return Err(SyncError::UnsupportedSchemaVersion {
@@ -27,7 +75,7 @@ pub(super) fn check_version(conn: &Connection) -> Result<i64, SyncError> {
     Ok(version)
 }
 
-pub(super) fn migrate(conn: &mut Connection) -> Result<(), SyncError> {
+fn migrate(conn: &mut Connection) -> Result<(), SyncError> {
     let transaction = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = check_version(&transaction)?;
     for (version, migration) in (1_i64..).zip(MIGRATIONS) {
@@ -138,7 +186,6 @@ mod tests {
     use super::*;
     use crate::state_db::{PendingUpload, StateDb};
     use rusqlite::params;
-    use std::path::Path;
     use uuid::Uuid;
 
     fn versioned_database(path: &Path, version: i64, id: Uuid) -> Connection {
@@ -399,6 +446,72 @@ mod tests {
                 .unwrap();
             assert_eq!(table_count, 1);
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_upgrade_is_revalidated_before_changing_journal_mode() {
+        let root = std::env::temp_dir().join(format!("gdrive-startup-race-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("state.sqlite");
+        let mut older = versioned_database(&path, 5, Uuid::new_v4());
+        assert_eq!(check_version(&older).unwrap(), SCHEMA_VERSION);
+        let newer = Connection::open(&path).unwrap();
+        let newer_lock = startup_lock(&path, Duration::ZERO).unwrap();
+
+        let error = initialize(&mut older, &path, Duration::ZERO).unwrap_err();
+        assert!(matches!(error, SyncError::Timeout { .. }));
+        assert!(matches!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<TryLockError>(),
+            Some(TryLockError::WouldBlock)
+        ));
+        let journal_mode: String = newer
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
+
+        newer
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(newer_lock);
+        let error = initialize(&mut older, &path, Duration::ZERO).unwrap_err();
+        assert!(matches!(
+            error,
+            SyncError::UnsupportedSchemaVersion { found, .. } if found == SCHEMA_VERSION + 1
+        ));
+        let journal_mode: String = newer
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
+        let stored_version: i64 = newer
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored_version, SCHEMA_VERSION + 1);
+        drop(startup_lock(&path, Duration::ZERO).unwrap());
+        drop(older);
+        drop(newer);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_lock_is_shared_by_symlink_aliases_and_released_on_success() {
+        let root = std::env::temp_dir().join(format!("gdrive-startup-alias-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("state.sqlite");
+        let alias = root.join("alias.sqlite");
+        let mut conn = versioned_database(&path, 5, Uuid::new_v4());
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        let lock = startup_lock(&path, Duration::ZERO).unwrap();
+        assert!(matches!(
+            initialize(&mut conn, &alias, Duration::ZERO),
+            Err(SyncError::Timeout { .. })
+        ));
+        drop(lock);
+        initialize(&mut conn, &alias, Duration::ZERO).unwrap();
+        drop(startup_lock(&path, Duration::ZERO).unwrap());
+        drop(conn);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
