@@ -10,7 +10,7 @@ This is a Rust workspace. See the [README](README.md) for building and running i
 
 - There is no changelog. Do not append change-log-style, dated entries anywhere.
 - Every meaningful change must instead be reflected by editing the relevant existing section in this file, or in the corresponding documentation file for the affected crate/module (e.g. its own README.md), so the docs always describe only the current state of the project.
-- "Meaningful" means anything that affects behavior, architecture, dependencies, configuration, or public interfaces — not typo fixes or formatting-only edits.
+- "Meaningful" means changes to behavior, architecture, dependency choices, configuration, or public interfaces — not typo fixes or formatting-only edits. Routine dependency patch upgrades and lockfile-only advisory fixes do not require documentation unless they change documented behavior, requirements, or compatibility.
 - When a change belongs to a specific documented area (e.g. a crate's own README), edit it there; add or update a dedicated section in this file only for guidance that applies across the whole repository.
 
 ## Dependency management
