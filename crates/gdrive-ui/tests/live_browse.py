@@ -125,7 +125,7 @@ def main():
                     "org.gclient.TestDrive", method, "b", str(value).lower(), deadline=4,
                 )
 
-            wait("Connected to gdrived")
+            wait("Sign out")
             print("Connected to isolated mock daemon", flush=True)
             wait("My Drive/Parent/Selected")
             wait("Drive path unavailable; reselect folder")
@@ -153,7 +153,7 @@ def main():
 
             # Cancellation must work while the backend never sends a reply.
             press("Browse Drive folders")
-            wait("Loading Drive folders...")
+            wait("Loading Drive folders\u2026")
             start = time.monotonic()
             press("Cancel", "Select Drive folder")
             wait_hidden("Cancel", "Select Drive folder")
@@ -165,7 +165,7 @@ def main():
             # Exercise the actual production 30-second deadline, not a shorter test proxy.
             start = time.monotonic()
             press("Browse Drive folders")
-            wait("Loading Drive folders...")
+            wait("Loading Drive folders\u2026")
             wait("Retry", deadline=34)
             timeout_seconds = time.monotonic() - start
             if not 28 <= timeout_seconds < 34:
@@ -182,7 +182,7 @@ def main():
             press("Retry")
             wait("Open folder Projects")
             press("Open folder Projects")
-            wait("No sub-folders here.")
+            wait("No subfolders here.")
             press("Select this folder")
             wait("My Drive/Projects")
             nodes = helper("tree")["nodes"]
@@ -197,7 +197,7 @@ def main():
             wait("Open folder Projects")
             mode("delay")
             press("Open folder Projects")
-            wait("Loading Drive folders...")
+            wait("Loading Drive folders\u2026")
             press("Cancel", "Select Drive folder")
             wait_hidden("Cancel", "Select Drive folder")
             mode("success")
