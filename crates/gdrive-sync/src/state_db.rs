@@ -39,6 +39,17 @@ impl StateDb {
     fn migrate(&self) -> Result<(), SyncError> {
         let mut conn = self.conn.lock().unwrap();
         let transaction = conn.transaction()?;
+        let has_pair_id: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('file_state') WHERE name = 'sync_pair_id')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_pair_id {
+            transaction.execute(
+                "ALTER TABLE file_state RENAME COLUMN sync_pair_id TO sync_folder_id",
+                [],
+            )?;
+        }
         transaction.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS sync_folder_state (
@@ -69,6 +80,20 @@ impl StateDb {
             );
             "#,
         )?;
+        let has_pair_state: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_pair_state')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_pair_state {
+            transaction.execute_batch(
+                "INSERT INTO sync_folder_state (sync_folder_id, changes_page_token)
+                 SELECT sync_pair_id, changes_page_token FROM sync_pair_state WHERE true
+                 ON CONFLICT(sync_folder_id) DO UPDATE SET changes_page_token =
+                     COALESCE(sync_folder_state.changes_page_token, excluded.changes_page_token);
+                 DROP TABLE sync_pair_state;",
+            )?;
+        }
         let has_revision: bool = transaction.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('pending_local_changes') WHERE name = 'revision')",
             [],
@@ -412,6 +437,178 @@ fn row_to_entry(row: &rusqlite::Row) -> Result<FileStateEntry, SyncError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn legacy_database(path: &Path, id: Uuid) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sync_pair_state (
+                sync_pair_id TEXT PRIMARY KEY, changes_page_token TEXT
+             );
+             CREATE TABLE file_state (
+                sync_pair_id TEXT NOT NULL, local_rel_path TEXT NOT NULL,
+                drive_file_id TEXT, is_folder INTEGER NOT NULL DEFAULT 0,
+                local_mtime_secs INTEGER, drive_modified_time TEXT, md5_checksum TEXT,
+                PRIMARY KEY (sync_pair_id, local_rel_path)
+             );
+             CREATE INDEX idx_file_state_drive_id ON file_state (sync_pair_id, drive_file_id);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_pair_state VALUES (?1, 'legacy-token')",
+            [id.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO file_state VALUES (?1, 'notes.txt', 'drive-id', 0, 1700000000,
+                '2024-01-01T00:00:00Z', 'checksum')",
+            [id.to_string()],
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn legacy_pair_schema_preserves_mappings_tokens_and_index_on_reopen() {
+        let root = std::env::temp_dir().join(format!("gdrive-pair-migration-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("state.sqlite");
+        let id = Uuid::new_v4();
+        drop(legacy_database(&path, id));
+
+        for _ in 0..2 {
+            let db = StateDb::open(&path).unwrap();
+            assert_eq!(
+                db.get_page_token(id).unwrap().as_deref(),
+                Some("legacy-token")
+            );
+            let entries = db.file_states(id).unwrap();
+            assert_eq!(entries.len(), 1);
+            let entry = db.find_by_drive_id(id, "drive-id").unwrap().unwrap();
+            assert_eq!(entry.sync_folder_id, id);
+            assert_eq!(entry.local_rel_path, "notes.txt");
+            assert!(!entry.is_folder);
+            assert_eq!(entry.local_mtime_secs, Some(1700000000));
+            assert_eq!(
+                entry.drive_modified_time.as_deref(),
+                Some("2024-01-01T00:00:00Z")
+            );
+            assert_eq!(entry.md5_checksum.as_deref(), Some("checksum"));
+            assert_eq!(entry.remote_mime_type, None);
+            db.upsert_file_state(&entry).unwrap();
+            let index_columns: Vec<String> = db
+                .conn
+                .lock()
+                .unwrap()
+                .prepare(
+                    "SELECT name FROM pragma_index_info('idx_file_state_drive_id') ORDER BY seqno",
+                )
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(index_columns, ["sync_folder_id", "drive_file_id"]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn partially_upgraded_pair_schema_keeps_current_tokens_and_metadata() {
+        let root =
+            std::env::temp_dir().join(format!("gdrive-partial-migration-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("state.sqlite");
+        let id = Uuid::new_v4();
+        let fallback_id = Uuid::new_v4();
+        let conn = legacy_database(&path, id);
+        conn.execute_batch(
+            "CREATE TABLE sync_folder_state (
+                sync_folder_id TEXT PRIMARY KEY, changes_page_token TEXT
+             );
+             ALTER TABLE file_state ADD COLUMN remote_mime_type TEXT;
+             ALTER TABLE file_state ADD COLUMN state_version TEXT NOT NULL DEFAULT '';
+             UPDATE file_state SET remote_mime_type = 'text/plain', state_version = 'retained-version';",
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO sync_folder_state VALUES (?1, 'current-token')",
+            [id.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_folder_state VALUES (?1, NULL)",
+            [fallback_id.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_pair_state VALUES (?1, 'fallback-token')",
+            [fallback_id.to_string()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let db = StateDb::open(&path).unwrap();
+        assert_eq!(
+            db.get_page_token(id).unwrap().as_deref(),
+            Some("current-token")
+        );
+        assert_eq!(
+            db.get_page_token(fallback_id).unwrap().as_deref(),
+            Some("fallback-token")
+        );
+        let entry = db.find_by_local_path(id, "notes.txt").unwrap().unwrap();
+        assert_eq!(entry.remote_mime_type.as_deref(), Some("text/plain"));
+        assert_eq!(
+            db.file_state_version(id, "notes.txt").unwrap().as_deref(),
+            Some("retained-version")
+        );
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_legacy_migration_rolls_back_schema_and_can_be_retried() {
+        let root = std::env::temp_dir().join(format!("gdrive-failed-migration-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("state.sqlite");
+        let id = Uuid::new_v4();
+        let conn = legacy_database(&path, id);
+        conn.execute(
+            "ALTER TABLE sync_pair_state RENAME COLUMN changes_page_token TO broken_token",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let error = StateDb::open(&path).err().unwrap();
+        assert!(std::error::Error::source(&error).is_some());
+        let conn = Connection::open(&path).unwrap();
+        let pair_id: String = conn
+            .query_row("SELECT sync_pair_id FROM file_state", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(pair_id, id.to_string());
+        let has_folder_state: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'sync_folder_state')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!has_folder_state);
+        conn.execute(
+            "ALTER TABLE sync_pair_state RENAME COLUMN broken_token TO changes_page_token",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let db = StateDb::open(&path).unwrap();
+        assert_eq!(db.file_states(id).unwrap().len(), 1);
+        assert_eq!(
+            db.get_page_token(id).unwrap().as_deref(),
+            Some("legacy-token")
+        );
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn completing_an_older_attempt_does_not_drop_a_newer_watcher_event() {
