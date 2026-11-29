@@ -20,7 +20,6 @@ This is a Rust workspace. See the [README](README.md) for building and running i
   Do not rely on memory or guesses for version numbers.
 - Never downgrade an existing dependency in `Cargo.toml`.
 - To update an existing dependency, only upgrade it. If a downgrade seems necessary, stop and ask the user what to do before proceeding.
-- Keep the committed `Cargo.lock` free of fixable advisories, including transitive dependencies. OAuth/HTTP URL handling resolves to `url` 2.5.9 or newer, which avoids recursive origin evaluation for nested `blob:` URLs.
 
 ## Running commands
 
