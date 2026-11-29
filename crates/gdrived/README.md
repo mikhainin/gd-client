@@ -140,6 +140,17 @@ attempts emit nothing. Delivery is bounded but not durable; a disconnected
 client cannot recover a missed failure by querying `IsAuthenticated`.
 
 Cached OAuth expiry and refresh tokens are retained at startup and after sign-in.
+The daemon renews credentials in a dedicated background task, including when
+the UI is closed and no folders are enabled. It checks immediately, every
+30 seconds, and after authentication changes; near-expiry tokens are renewed
+30 seconds early. A renewable cache with unknown expiry is refreshed too.
+Renewal uses the same serialized, bounded operation as Drive requests, not
+the UI thread or a D-Bus status read.
+Offline/timeout failures and temporary OAuth 429/5xx responses retain the
+refresh token and retry without a time or attempt limit. On reconnect, a valid
+refresh token can renew an access token that expired days earlier, also after
+daemon restart. Initial sync retries temporary OAuth server failures rather
+than permanently exiting; successful renewal/reconciliation clears its error.
 All Drive calls renew expired credentials automatically, persist renewed tokens,
 and retry an unauthorized request once. OAuth client credentials are needed for
 refresh as well as initial sign-in, using the same runtime/build-time sources.
@@ -189,6 +200,15 @@ Unless the binary includes a default OAuth client, set both
 They are needed for sign-in and token refresh. A complete runtime pair
 overrides defaults compiled using `GDRIVE_BUILD_CLIENT_ID` and
 `GDRIVE_BUILD_CLIENT_SECRET`; a partial pair does not.
+
+For long-lived offline use, check the OAuth consent screen's publishing status.
+Google issues seven-day refresh tokens to **external apps in Testing** when
+requesting Drive scopes. Use the appropriate **Production** setup for a
+long-lived session; Google's verification and access rules still apply.
+Background renewal cannot extend Google's refresh-token lifetime or restore a
+revoked grant. Other server-side expiration policies, including six months of
+refresh-token inactivity, may also require sign-in. See
+[Google's refresh-token expiration policy](https://developers.google.com/identity/protocols/oauth2#expiration).
 
 Packagers must set both build-time variables before compilation, such as
 `cargo build` or `make deb`. With `cargo deb --no-build`, credentials must

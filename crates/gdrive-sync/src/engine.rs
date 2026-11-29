@@ -243,6 +243,10 @@ impl SyncEngine {
         self.drive.subscribe_authentication()
     }
 
+    pub async fn maintain_authentication(&self) {
+        self.drive.maintain_authentication().await;
+    }
+
     /// Replaces a bare Drive API access token and discards refresh metadata.
     /// An empty token invalidates refreshes in flight. Does not start folders;
     /// OAuth sign-in and startup use save/restore to retain refresh metadata.
@@ -1032,6 +1036,7 @@ fn is_connection_failure(error: &SyncError) -> bool {
             transport_failure(error)
         }
         SyncError::OAuthTransport(crate::auth::ReqwestOAuthError::Body(_)) => true,
+        SyncError::OAuthTransport(crate::auth::ReqwestOAuthError::Unavailable(_)) => true,
         SyncError::Timeout { .. } => true,
         _ => false,
     }
@@ -5369,6 +5374,82 @@ mod tests {
                 .unwrap(),
             b"new"
         );
+        drop(engine);
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn initial_sync_retries_transient_oauth_server_failures_without_signing_out() {
+        let server = Server::start(vec![
+            Reply::error(503),
+            Reply::json(r#"{"access_token":"renewed","token_type":"Bearer","expires_in":3600}"#),
+            Reply::json(r#"{"startPageToken":"recovered"}"#),
+            Reply::json(r#"{"files":[]}"#),
+            Reply::json(r#"{"changes":[],"newStartPageToken":"polled"}"#),
+        ]);
+        let root = std::env::temp_dir().join(format!("gclient-oauth-recovery-{}", Uuid::new_v4()));
+        let folder = SyncFolder::new("fixture", root.join("files"), "", "");
+        let mut engine = SyncEngine::new(
+            AppConfig::default(),
+            StateDb::open(&root.join("state.sqlite")).unwrap(),
+            String::new(),
+        );
+        engine.poll_interval_secs = 0;
+        engine.drive = Arc::new(server.client(Duration::from_secs(1), Duration::from_secs(2)));
+        let token_path = root.join("token.json");
+        engine
+            .save_token(
+                crate::auth::StoredToken {
+                    access_token: "expired".into(),
+                    refresh_token: Some("offline-refresh-token".into()),
+                    expires_at: Some(0),
+                },
+                &token_path,
+            )
+            .unwrap();
+        let mut events = engine.subscribe();
+        engine.start_folder(folder.clone());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !matches!(events.recv().await.unwrap(), SyncEvent::Error { .. }) {}
+        })
+        .await
+        .unwrap();
+        assert!(engine.is_authenticated());
+        assert_eq!(engine.running_folders(), vec![folder.id]);
+        assert_eq!(
+            crate::auth::load_token(&token_path)
+                .unwrap()
+                .unwrap()
+                .access_token,
+            "expired"
+        );
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !matches!(
+                events.recv().await.unwrap(),
+                SyncEvent::InitialSyncComplete { .. }
+            ) {}
+            while engine
+                .state_db
+                .get_page_token(folder.id)
+                .unwrap()
+                .as_deref()
+                != Some("polled")
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(engine.sync_status().folders[0].errors.is_empty());
+        assert_eq!(
+            crate::auth::load_token(&token_path)
+                .unwrap()
+                .unwrap()
+                .access_token,
+            "renewed"
+        );
+        engine.stop_folder(folder.id);
+        tokio::task::yield_now().await;
         drop(engine);
         tokio::fs::remove_dir_all(root).await.unwrap();
     }

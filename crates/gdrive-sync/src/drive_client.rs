@@ -24,6 +24,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FOLDER_LIST_TIMEOUT: Duration = Duration::from_secs(25);
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
+const AUTHENTICATION_INTERVAL: Duration = Duration::from_secs(30);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Clone)]
@@ -205,6 +206,44 @@ impl DriveClient {
 
     pub fn subscribe_authentication(&self) -> tokio::sync::watch::Receiver<bool> {
         self.authentication.subscribe()
+    }
+
+    /// Renews the loaded session even when no sync folders or UI are active.
+    /// Transient failures retain the cache and retry without an offline limit.
+    pub async fn maintain_authentication(&self) {
+        self.maintain_authentication_with_interval(AUTHENTICATION_INTERVAL)
+            .await;
+    }
+
+    async fn maintain_authentication_with_interval(&self, interval: Duration) {
+        let mut changes = self.subscribe_authentication();
+        loop {
+            let snapshot = self.tokens.read().unwrap().clone();
+            if snapshot.authenticated() {
+                let unknown_expiry = snapshot.token.expires_at.is_none()
+                    && snapshot
+                        .token
+                        .refresh_token
+                        .as_ref()
+                        .is_some_and(|token| !token.is_empty());
+                let result = self.access_token(unknown_expiry.then_some(&snapshot)).await;
+                match result {
+                    Ok(_) => {}
+                    Err(SyncError::NotAuthenticated) => {
+                        tracing::debug!("session changed during background OAuth renewal");
+                    }
+                    Err(error) => tracing::warn!(%error, "background OAuth renewal failed"),
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(interval) => {}
+                result = changes.changed() => {
+                    if result.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     fn publish_authentication(&self, state: &TokenState) {
@@ -974,6 +1013,176 @@ pub(crate) mod tests {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => panic!("failed to remove fixture token: {error}"),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn background_renewal_recovers_a_days_old_cache_after_transport_and_server_failures() {
+        let server = Server::start(vec![
+            Reply::truncated(REFRESH_REPLY),
+            Reply::error(503),
+            Reply::json(REFRESH_REPLY),
+        ]);
+        let client = server.normal_client();
+        let cache = Cache::new(&client, Some(0));
+        client.set_access_token("");
+        client.restore_token(
+            auth::load_token(&cache.0).unwrap().unwrap(),
+            cache.0.clone(),
+        );
+        let verify = async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    assert!(
+                        client.is_authenticated(),
+                        "transient failure signed out the session"
+                    );
+                    let token = auth::load_token(&cache.0).unwrap().unwrap();
+                    assert_eq!(
+                        token.refresh_token.as_deref(),
+                        Some("fixture-refresh-token")
+                    );
+                    if token.access_token == "fresh-token" {
+                        assert!(!token.needs_refresh());
+                        break;
+                    }
+                    assert_eq!(token.access_token, "stale-token");
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        tokio::select! {
+            _ = client.maintain_authentication_with_interval(Duration::from_millis(20)) =>
+                panic!("background renewal exited"),
+            _ = verify => {}
+        }
+        let requests: Vec<_> = server.requests.try_iter().collect();
+        assert_eq!(requests.len(), 3);
+        assert!(requests
+            .iter()
+            .all(|request| request.starts_with("POST /token ")));
+    }
+
+    #[tokio::test]
+    async fn background_renewal_is_early_and_shared_with_foreground_requests() {
+        let server = Server::start(vec![
+            Reply::json(REFRESH_REPLY),
+            Reply::json(r#"{"files":[]}"#),
+            Reply::json(r#"{"files":[]}"#),
+        ]);
+        let client = server.normal_client();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let cache = Cache::new(&client, Some(now + 20));
+        let verify = async {
+            let (browse, sync) = tokio::join!(
+                client.list_child_folders("root"),
+                client.list_children("root"),
+            );
+            assert!(browse.unwrap().is_empty());
+            assert!(sync.unwrap().is_empty());
+        };
+        tokio::select! {
+            biased;
+            _ = client.maintain_authentication_with_interval(Duration::from_millis(20)) =>
+                panic!("background renewal exited"),
+            _ = verify => {}
+        }
+        let requests: Vec<_> = server.requests.try_iter().collect();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request.starts_with("POST /token "))
+                .count(),
+            1
+        );
+        assert_eq!(
+            auth::load_token(&cache.0).unwrap().unwrap().access_token,
+            "fresh-token"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_renewal_waits_for_new_sign_in_after_revocation_and_stops_after_sign_out() {
+        let server = Server::start(vec![
+            Reply {
+                status: 400,
+                ..Reply::json(r#"{"error":"invalid_grant"}"#)
+            },
+            Reply::json(REFRESH_REPLY),
+        ]);
+        let client = server.normal_client();
+        let cache = Cache::new(&client, None);
+        let verify = async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while client.is_authenticated() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                assert_eq!(server.requests.try_iter().count(), 1);
+                assert_eq!(
+                    auth::load_token(&cache.0).unwrap().unwrap().access_token,
+                    "stale-token"
+                );
+                client
+                    .save_token(
+                        StoredToken {
+                            access_token: "new-sign-in".into(),
+                            refresh_token: Some("new-refresh-token".into()),
+                            expires_at: Some(0),
+                        },
+                        &cache.0,
+                    )
+                    .unwrap();
+                while auth::load_token(&cache.0).unwrap().unwrap().access_token != "fresh-token" {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert!(client.is_authenticated());
+                assert_eq!(server.requests.try_iter().count(), 1);
+                client.set_access_token("");
+                std::fs::remove_file(&cache.0).unwrap();
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                assert!(server.requests.try_iter().next().is_none());
+                assert!(!cache.0.exists());
+            })
+            .await
+            .unwrap();
+        };
+        tokio::select! {
+            _ = client.maintain_authentication_with_interval(Duration::from_millis(20)) =>
+                panic!("background renewal exited"),
+            _ = verify => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_oauth_statuses_preserve_source_and_do_not_expose_response_bodies() {
+        for status in [429, 503] {
+            let server = Server::start(vec![Reply {
+                status,
+                ..Reply::json(r#"{"error_description":"sensitive-response"}"#)
+            }]);
+            let client = server.normal_client();
+            let _cache = Cache::new(&client, Some(0));
+            let error = client
+                .access_token(None)
+                .await
+                .err()
+                .expect("refresh should fail");
+            assert!(std::error::Error::source(&error).is_some());
+            assert!(!error.to_string().contains("sensitive-response"));
+            let SyncError::OAuthTransport(auth::ReqwestOAuthError::Unavailable(source)) = error
+            else {
+                panic!("transient OAuth status lost its classification");
+            };
+            assert_eq!(source.status().unwrap().as_u16(), status);
+            assert!(source.url().is_none());
+            assert!(client.is_authenticated());
         }
     }
 

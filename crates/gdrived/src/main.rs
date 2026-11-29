@@ -98,6 +98,10 @@ async fn main() -> anyhow::Result<()> {
             .forward_authentication(authentication_connection, authentication_changes)
             .await;
     });
+    let credentials_engine = engine.clone();
+    tokio::spawn(async move {
+        credentials_engine.maintain_authentication().await;
+    });
     tokio::spawn(async move {
         loop {
             match events.recv().await {
