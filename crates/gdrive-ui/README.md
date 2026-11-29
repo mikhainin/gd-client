@@ -182,14 +182,19 @@ make smoke
 ```
 
 The runner loads production main/QML with its compiled QML cache enabled,
-checks that the main window was created, and requires the process to remain
-alive for seven seconds, covering initial requests and two polling intervals.
+allows up to 15 seconds for the main window to be created, then requires the
+process to remain alive for seven more seconds, covering initial requests and
+two polling intervals even after slow QML loading.
 It never opens a dialog or takes a UI action. A clean temporary home and a
 private bus with no activatable services prevent contact with the installed
 daemon, account, or sync folders. It uses offscreen/software rendering, not a
 real desktop/tray host. Child startup, observation, and cleanup are bounded;
 logs and `result.json` remain in a unique artifact directory on success or
 failure. Only its owned UI and bus are stopped.
+The Makefile and runner defaults honor `CARGO_TARGET_DIR` for binary and
+artifact paths; package listing and installation instructions use the same
+target directory. `scripts/test-ui-startup.py`, included in `make test`, covers
+delayed readiness, post-readiness crashes, readiness timeout, and target overrides.
 
 The `SyncManager` completion handler calls `syncManager.initialize()` with an
 explicit receiver: Qt's compiled QML context-property lookup for an unqualified

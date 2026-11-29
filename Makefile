@@ -20,7 +20,8 @@
 # exact command for you to run.
 
 CARGO ?= cargo
-DEB_DIR := target/debian
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
+DEB_DIR := $(TARGET_DIR)/debian
 PACKAGES := gdrived gdrive-ui
 
 .PHONY: all build test smoke deb install uninstall clean help
@@ -34,11 +35,12 @@ build:
 	$(CARGO) build --workspace --release
 
 test:
+	./scripts/test-ui-startup.py
 	$(CARGO) test --workspace
 	$(MAKE) smoke
 
 smoke: build
-	./scripts/smoke-ui-startup.py --bin target/release/gdrive-ui
+	./scripts/smoke-ui-startup.py --bin "$(TARGET_DIR)/release/gdrive-ui" --artifacts "$(TARGET_DIR)/startup-smoke"
 
 deb: smoke
 	@for pkg in $(PACKAGES); do \
@@ -47,13 +49,16 @@ deb: smoke
 	done
 	@echo
 	@echo "Built packages:"
-	@ls -1 $(DEB_DIR)/*.deb
+	@ls -1 "$(DEB_DIR)"/*.deb
 
 install: deb
 	@echo "This target only prints the install command - it does not run it for you."
 	@echo "Run the following yourself:"
 	@echo
-	@echo "  sudo apt install ./$(DEB_DIR)/*.deb"
+	@case "$(DEB_DIR)" in \
+		/*) echo '  sudo apt install "$(DEB_DIR)"/*.deb' ;; \
+		*) echo '  sudo apt install "./$(DEB_DIR)"/*.deb' ;; \
+	esac
 	@echo
 	@echo "(apt resolves/installs any missing dependencies, e.g. Qt6 QML modules; use dpkg -i + apt --fix-broken install -f as an alternative)"
 
@@ -65,4 +70,4 @@ uninstall:
 
 clean:
 	$(CARGO) clean
-	rm -rf $(DEB_DIR)
+	rm -rf "$(DEB_DIR)"

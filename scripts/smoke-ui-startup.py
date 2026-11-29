@@ -83,23 +83,24 @@ def smoke(binary, artifacts):
                     raise RuntimeError("private bus startup timed out")
                 time.sleep(0.05)
             launch("ui", [str(binary)])
-            started = time.monotonic()
-            deadline = started + 15
-            ready = False
+            deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 alive()
-                ready = "gdrive-ui startup complete" in (run / "ui.log").read_text()
-                # Cover initial asynchronous requests and two polling intervals,
-                # not just successful process creation or QML loading.
-                if ready and time.monotonic() - started >= 7:
+                if "gdrive-ui startup complete" in (run / "ui.log").read_text():
                     break
                 time.sleep(0.05)
             else:
                 raise RuntimeError("UI did not finish startup within 15 seconds")
+            ready_at = time.monotonic()
+            # Cover initial requests and two polling intervals after readiness,
+            # including when QML loading itself took more than seven seconds.
+            while time.monotonic() - ready_at < 7:
+                alive()
+                time.sleep(0.05)
             alive()
             result = {
-                "success": True, "windowLoaded": ready,
-                "aliveSeconds": round(time.monotonic() - started, 2),
+                "success": True, "windowLoaded": True,
+                "aliveSeconds": round(time.monotonic() - ready_at, 2),
             }
             print("PASS: production UI window loaded and survived startup without actions")
         except Exception as error:
@@ -114,9 +115,10 @@ def smoke(binary, artifacts):
 
 
 def main():
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin", type=Path, default=ROOT / "target/release/gdrive-ui")
-    parser.add_argument("--artifacts", type=Path, default=ROOT / "target/startup-smoke")
+    parser.add_argument("--bin", type=Path, default=target / "release/gdrive-ui")
+    parser.add_argument("--artifacts", type=Path, default=target / "startup-smoke")
     args = parser.parse_args()
     try:
         smoke(args.bin.resolve(), args.artifacts)
