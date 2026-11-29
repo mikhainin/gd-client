@@ -25,6 +25,18 @@ pub enum SyncError {
     #[error("SQLite state store error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    #[error("SQLite schema migration to version {version} failed: {source}")]
+    SchemaMigration {
+        version: i64,
+        #[source]
+        source: rusqlite::Error,
+    },
+
+    #[error(
+        "unsupported SQLite schema version {found}; this app supports versions 0..={supported}"
+    )]
+    UnsupportedSchemaVersion { found: i64, supported: i64 },
+
     #[error("Drive API request failed: {0}")]
     Http(#[from] reqwest::Error),
 
