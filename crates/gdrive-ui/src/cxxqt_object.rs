@@ -19,15 +19,18 @@ fn mutation_outcome(
     current_message: Option<String>,
     success_message: Option<String>,
 ) -> (Option<String>, bool) {
+    let authentication_completed = authentication_changed && (!signing_in || !waiting_for_sign_in);
     let waiting = if signing_in {
-        !authentication_changed && matches!(&result, Ok(Response::Done))
+        waiting_for_sign_in && matches!(&result, Ok(Response::Done))
     } else {
         waiting_for_sign_in
     };
     let message = match result {
-        Ok(Response::Done) if authentication_changed || (!signing_in && waiting) => current_message,
+        Ok(Response::Done) if authentication_completed || (!signing_in && waiting) => {
+            current_message
+        }
         Ok(Response::Done) => success_message,
-        Err(error) => Some(match current_message.filter(|_| authentication_changed) {
+        Err(error) => Some(match current_message.filter(|_| authentication_completed) {
             Some(authentication) => format!("{error}; {authentication}"),
             None => error,
         }),
@@ -58,7 +61,7 @@ fn summarize_sync_status(snapshot: &gdrive_common::dbus_api::SyncStatus) -> (&'s
 
 #[cfg(test)]
 mod tests {
-    use super::{mutation_outcome, summarize_sync_status, Response};
+    use super::{mutation_outcome, summarize_sync_status, Response, SyncManagerRust};
     use gdrive_common::dbus_api::{FolderSyncStatus, SyncStatus};
 
     #[test]
@@ -145,6 +148,45 @@ mod tests {
             ),
             (Some("sign-in failed".into()), false),
         );
+    }
+
+    #[test]
+    fn signed_out_events_preserve_pending_consent_and_later_failure() {
+        for before_method_reply in [true, false] {
+            let mut state = SyncManagerRust {
+                waiting_for_sign_in: true,
+                operation_message: Some("Waiting for sign-in".into()),
+                ..Default::default()
+            };
+            let revision = state.authentication_revision;
+            let deadline = state.sign_in_deadline.begin();
+            if before_method_reply {
+                state.apply_authentication_change(false);
+            }
+            let (message, waiting) = mutation_outcome(
+                Ok(Response::Done),
+                true,
+                state.authentication_revision != revision,
+                state.waiting_for_sign_in,
+                state.operation_message.clone(),
+                Some("Waiting for sign-in".into()),
+            );
+            state.operation_message = message;
+            state.waiting_for_sign_in = waiting;
+            if !before_method_reply {
+                state.apply_authentication_change(false);
+            }
+            assert!(state.waiting_for_sign_in);
+            assert!(state.sign_in_deadline.finish(deadline));
+            let deadline = state.sign_in_deadline.begin();
+            assert!(state.fail_sign_in("Authorization declined"));
+            assert!(!state.waiting_for_sign_in);
+            assert!(!state.sign_in_deadline.finish(deadline));
+            assert_eq!(
+                state.operation_message.as_deref(),
+                Some("Authorization declined")
+            );
+        }
     }
 
     #[test]
@@ -390,6 +432,28 @@ impl Default for SyncManagerRust {
     }
 }
 
+impl SyncManagerRust {
+    fn apply_authentication_change(&mut self, authenticated: bool) {
+        self.authentication_revision = self.authentication_revision.wrapping_add(1);
+        if authenticated && self.waiting_for_sign_in {
+            self.operation_message = None;
+            self.waiting_for_sign_in = false;
+            self.sign_in_deadline.cancel();
+        }
+    }
+
+    fn fail_sign_in(&mut self, message: &str) -> bool {
+        if !self.waiting_for_sign_in {
+            return false;
+        }
+        self.authentication_revision = self.authentication_revision.wrapping_add(1);
+        self.waiting_for_sign_in = false;
+        self.sign_in_deadline.cancel();
+        self.operation_message = Some(message.to_owned());
+        true
+    }
+}
+
 impl qobject::SyncManager {
     fn dispatch(
         &self,
@@ -435,15 +499,12 @@ impl qobject::SyncManager {
             if let Err(error) = qt_thread.queue(move |mut object| {
                 match event {
                     AuthenticationEvent::Changed(authenticated) => {
-                        let revision = object.authentication_revision.wrapping_add(1);
-                        object.as_mut().rust_mut().authentication_revision = revision;
+                        object
+                            .as_mut()
+                            .rust_mut()
+                            .apply_authentication_change(authenticated);
                         object.as_mut().set_authenticated(authenticated);
                         object.as_mut().set_authentication_known(true);
-                        if object.waiting_for_sign_in {
-                            object.as_mut().rust_mut().operation_message = None;
-                            object.as_mut().rust_mut().waiting_for_sign_in = false;
-                            object.as_mut().rust_mut().sign_in_deadline.cancel();
-                        }
                     }
                     AuthenticationEvent::Failed(message) => {
                         object.as_mut().fail_sign_in(message);
@@ -644,15 +705,9 @@ impl qobject::SyncManager {
     }
 
     fn fail_sign_in(mut self: Pin<&mut Self>, message: String) {
-        if !self.waiting_for_sign_in {
-            return;
+        if self.as_mut().rust_mut().fail_sign_in(&message) {
+            self.set_status_message(QString::from(message));
         }
-        let revision = self.authentication_revision.wrapping_add(1);
-        self.as_mut().rust_mut().authentication_revision = revision;
-        self.as_mut().rust_mut().waiting_for_sign_in = false;
-        self.as_mut().rust_mut().sign_in_deadline.cancel();
-        self.as_mut().rust_mut().operation_message = Some(message.clone());
-        self.set_status_message(QString::from(message));
     }
 
     fn arm_sign_in_deadline(mut self: Pin<&mut Self>) {

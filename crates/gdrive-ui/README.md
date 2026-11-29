@@ -154,8 +154,13 @@ daemon ownership changes replace it, and transport failures retry after three
 seconds. Subscription setup calls have five-second deadlines. A snapshot is
 requested after subscribing so initial state and restarts do not rely on receiving
 a signal; periodic polling remains a fallback for authentication.
+`AuthenticationChanged(false)` updates
+presentation but does not complete pending browser consent or cancel its deadline.
+Only an authenticated completion, explicit failure, connection loss, or deadline
+ends that wait. The method reply cannot mistake a false status update for completion.
 `SignInFailed` clears the current sign-in wait and preserves its retry message
-across successful refreshes, even if it arrives before the `SignIn` method reply.
+after signed-out status updates and across successful refreshes, even if it arrives
+before the `SignIn` method reply.
 Unrelated folder mutations retain the pending wait and deadline, and cannot
 overwrite a concurrently received authentication failure.
 Sign-in is accepted only after subscriptions bind to an existing unique daemon

@@ -300,6 +300,8 @@ impl DriveClient {
         }
         auth::save_token(path, &token)?;
         state.token = token;
+        state.reauthentication_required = false;
+        self.publish_authentication(&state);
         tracing::debug!("refreshed and persisted Google Drive access token");
         Ok(state.clone())
     }
@@ -1109,31 +1111,38 @@ pub(crate) mod tests {
             let replies = if reject_refresh {
                 vec![Reply {
                     status: 400,
-                    body_delay: Duration::from_millis(100),
                     ..Reply::json(r#"{"error":"invalid_grant"}"#)
                 }]
             } else {
                 vec![
                     Reply::error(401),
                     Reply::json(REFRESH_REPLY),
-                    Reply {
-                        body_delay: Duration::from_millis(100),
-                        ..Reply::error(401)
-                    },
+                    Reply::error(401),
                 ]
             };
             let request_count = replies.len();
-            let server = Server::start(replies);
+            let (started, request_started) = tokio::sync::oneshot::channel();
+            let (replacement_saved, wait_for_replacement) = mpsc::channel();
+            let mut started = Some(started);
+            let mut replies = replies.into_iter();
+            let mut count = 0;
+            let server = Server::start_with_handler(request_count, move |_| {
+                count += 1;
+                if count == request_count {
+                    started.take().unwrap().send(()).unwrap();
+                    wait_for_replacement
+                        .recv_timeout(Duration::from_secs(2))
+                        .unwrap();
+                }
+                replies.next().unwrap()
+            });
             let client = server.normal_client();
             let cache = Cache::new(&client, reject_refresh.then_some(0));
             let replace_session = async {
-                let deadline = Instant::now() + Duration::from_secs(2);
-                let mut seen = 0;
-                while seen < request_count {
-                    seen += server.requests.try_iter().count();
-                    assert!(Instant::now() < deadline, "request never started");
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
+                tokio::time::timeout(Duration::from_secs(2), request_started)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 client
                     .save_token(
                         StoredToken {
@@ -1144,6 +1153,7 @@ pub(crate) mod tests {
                         &cache.0,
                     )
                     .unwrap();
+                replacement_saved.send(()).unwrap();
             };
             let (result, ()) = tokio::join!(client.list_child_folders("root"), replace_session);
             assert!(matches!(result, Err(SyncError::ReauthenticationRequired)));
@@ -1153,6 +1163,81 @@ pub(crate) mod tests {
                 "new-session"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn successful_refresh_recovers_from_an_overlapping_second_401() {
+        let (retry_started, wait_for_retry) = tokio::sync::oneshot::channel();
+        let (refresh_started, wait_for_refresh) = mpsc::channel();
+        let (finish_refresh, wait_to_finish) = mpsc::channel();
+        let mut refresh_count = 0;
+        let token_server = Server::start_with_handler(2, move |_| {
+            refresh_count += 1;
+            if refresh_count == 1 {
+                Reply::json(REFRESH_REPLY)
+            } else {
+                refresh_started.send(()).unwrap();
+                wait_to_finish.recv_timeout(Duration::from_secs(2)).unwrap();
+                Reply::json(
+                    r#"{"access_token":"renewed-token","token_type":"Bearer","expires_in":3600}"#,
+                )
+            }
+        });
+        let mut retry_started = Some(retry_started);
+        let mut drive_count = 0;
+        let drive_server = Server::start_with_handler(3, move |request| {
+            drive_count += 1;
+            match drive_count {
+                1 => Reply::error(401),
+                2 => {
+                    retry_started.take().unwrap().send(()).unwrap();
+                    wait_for_refresh
+                        .recv_timeout(Duration::from_secs(2))
+                        .unwrap();
+                    Reply::error(401)
+                }
+                _ => {
+                    assert!(request
+                        .to_ascii_lowercase()
+                        .contains("authorization: bearer renewed-token"));
+                    Reply::json(r#"{"files":[]}"#)
+                }
+            }
+        });
+        let mut client = drive_server.normal_client();
+        client.token_endpoint = format!("{}/token", token_server.base);
+        let cache = Cache::new(&client, None);
+        let mut authentication = client.subscribe_authentication();
+        let refresh_again = async {
+            wait_for_retry.await.unwrap();
+            let snapshot = client.tokens.read().unwrap().clone();
+            client.access_token(Some(&snapshot)).await
+        };
+        let observe_recovery = async {
+            authentication.changed().await.unwrap();
+            assert!(!*authentication.borrow_and_update());
+            assert!(!client.is_authenticated());
+            finish_refresh.send(()).unwrap();
+            authentication.changed().await.unwrap();
+            assert!(*authentication.borrow_and_update());
+        };
+        let (rejected, refreshed, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                client.list_child_folders("root"),
+                refresh_again,
+                observe_recovery
+            )
+        })
+        .await
+        .unwrap();
+        assert!(matches!(rejected, Err(SyncError::ReauthenticationRequired)));
+        assert_eq!(refreshed.unwrap().token.access_token, "renewed-token");
+        assert!(client.is_authenticated());
+        assert_eq!(
+            auth::load_token(&cache.0).unwrap().unwrap().access_token,
+            "renewed-token"
+        );
+        assert!(client.list_child_folders("root").await.unwrap().is_empty());
     }
 
     #[tokio::test]
