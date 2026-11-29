@@ -78,7 +78,8 @@ The **Add** action stays disabled until the display name contains non-whitespace
 text and the local path is absolute, and while a mutation or local picker is
 pending. Opening the dialog focuses the display name.
 The built-in browser enables **Create** only for a nonempty single folder name,
-excluding `.` and `..`; revealing the name field focuses it.
+excluding `.`, `..`, and names containing `/` or `\`; revealing the name field
+focuses it.
 **Remove** stops/removes the configuration without deleting its local or remote
 files and has no confirmation dialog.
 
@@ -99,7 +100,8 @@ text remains visible when an icon theme is absent. **Ctrl+N** opens Add;
 Toolbar and folder actions wrap at narrow widths. Rows use the system font size,
 palette text colors, literal folder names, and elided paths instead of fixed
 small fonts or red/green status labels. State is always expressed in words.
-The Add form scrolls in short windows, and Drive breadcrumbs scroll horizontally
+The Add form scrolls focused fields, Drive Browse, and Advanced controls into view
+in short windows, and Drive breadcrumbs scroll horizontally
 instead of overlapping content. Controls use implicit sizes and consistent
 6-pixel within-group / 12-pixel between-group spacing. The main window mirrors
 its layout for right-to-left locales. Cancel and the existing native/local

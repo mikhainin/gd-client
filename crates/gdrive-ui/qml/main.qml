@@ -330,6 +330,7 @@ ApplicationWindow {
                     enabled: newFolderNameField.text.trim().length > 0
                         && newFolderNameField.text !== "." && newFolderNameField.text !== ".."
                         && !newFolderNameField.text.includes("/")
+                        && !newFolderNameField.text.includes("\\")
                     onClicked: {
                         if (syncManager.createLocalFolder(localFolderDialog.currentPath, newFolderNameField.text)) {
                             localFolderDialog.enterFolder(newFolderNameField.text)

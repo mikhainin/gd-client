@@ -40,6 +40,10 @@ Column {
             text: qsTr("Browse\u2026")
             Accessible.name: qsTr("Browse Drive folders")
             onClicked: control.browseRequested()
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    control.fieldFocused(browseButton)
+            }
         }
     }
     CheckBox {
@@ -47,6 +51,10 @@ Column {
         objectName: "advancedDriveFolderToggle"
         width: parent.width
         text: qsTr("Advanced: enter Drive folder ID")
+        onActiveFocusChanged: {
+            if (activeFocus)
+                control.fieldFocused(advanced)
+        }
         contentItem: Label {
             text: advanced.text
             leftPadding: advanced.mirrored ? 0 : advanced.indicator.width + advanced.spacing

@@ -177,6 +177,35 @@ TestCase {
         compare(backend.removedId, "folder")
     }
 
+    function test_drive_controls_scroll_into_view_on_tab_data() {
+        return [
+            {tag: "browse", controlName: "browseDriveFoldersButton", tabs: 1},
+            {tag: "advanced", controlName: "advancedDriveFolderToggle", tabs: 2}
+        ]
+    }
+
+    function test_drive_controls_scroll_into_view_on_tab(data) {
+        var dialog = openAdd()
+        dialog.height = 220
+        dialog.font.pointSize = 18
+        var scroll = findChild(dialog, "addFolderFormScroll")
+        var control = findChild(dialog, data.controlName)
+        waitForRendering(control)
+        verify(control.mapToItem(scroll, 0, 0).y + control.height > scroll.availableHeight,
+               "Control should initially be clipped in the short, large-font dialog")
+        findChild(dialog, "displayNameField").forceActiveFocus()
+        for (var i = 0; i < data.tabs; i++)
+            keyClick(Qt.Key_Tab)
+        verify(control.activeFocus)
+        tryVerify(() => {
+            var y = control.mapToItem(scroll, 0, 0).y
+            return y >= 0 && y + control.height <= scroll.availableHeight + 1
+        })
+        dialog.standardButton(Dialog.Cancel).Accessible.pressAction()
+        tryCompare(dialog, "visible", false)
+        compare(backend.submissions.length, 0)
+    }
+
     function test_toolbar_accessible_and_keyboard_activation() {
         var tool = createTemporaryObject(toolComponent, testCase)
         verify(tool !== null)
