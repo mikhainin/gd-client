@@ -235,6 +235,14 @@ impl SyncEngine {
         self.status.subscribe()
     }
 
+    pub fn is_authenticated(&self) -> bool {
+        self.drive.is_authenticated()
+    }
+
+    pub fn subscribe_authentication(&self) -> watch::Receiver<bool> {
+        self.drive.subscribe_authentication()
+    }
+
     /// Replaces a bare Drive API access token and discards refresh metadata.
     /// An empty token invalidates refreshes in flight. Does not start folders;
     /// OAuth sign-in and startup use save/restore to retain refresh metadata.

@@ -40,7 +40,7 @@ pub enum SyncError {
     #[error("not authenticated with Google Drive yet")]
     NotAuthenticated,
 
-    #[error("Google Drive credentials expired or were revoked. Sign out and sign in again.")]
+    #[error("Google Drive credentials cannot be renewed. Sign in again.")]
     ReauthenticationRequired,
 
     #[error("timed out while {operation}")]

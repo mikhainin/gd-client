@@ -84,9 +84,8 @@ pub trait GDrive1 {
     /// synchronisation task accordingly.
     fn set_folder_enabled(&self, id: &str, enabled: bool) -> zbus::Result<()>;
 
-    /// Returns whether a Google account is currently authenticated (i.e. a
-    /// cached OAuth token exists), based on which the UI shows a "Sign in"
-    /// or "Sign out" control.
+    /// Reports a loaded session not known to require reauthentication.
+    /// Offline/timeout failures do not sign out a renewable session.
     fn is_authenticated(&self) -> zbus::Result<bool>;
 
     /// Starts the interactive Google OAuth sign-in flow: opens the consent
@@ -101,7 +100,7 @@ pub trait GDrive1 {
     /// Forgets the cached OAuth token and stops all running sync folders.
     fn sign_out(&self) -> zbus::Result<()>;
 
-    /// Authentication changed after successful sign-in or sign-out.
+    /// Authentication changed after sign-in, sign-out, or credential rejection.
     /// Fetch [`Self::is_authenticated`] for initial state and after reconnecting.
     #[zbus(signal)]
     fn authentication_changed(&self, authenticated: bool) -> zbus::Result<()>;

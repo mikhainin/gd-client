@@ -18,8 +18,23 @@ TestCase {
     function init() {
         presentation.connected = true
         presentation.authenticated = true
+        presentation.authenticationKnown = true
         presentation.syncState = "idle"
         presentation.syncError = ""
+    }
+
+    function test_unknown_authentication_does_not_claim_signed_in_or_signed_out() {
+        for (const authenticated of [true, false]) {
+            presentation.authenticated = authenticated
+            presentation.authenticationKnown = false
+            presentation.syncState = "idle"
+            compare(presentation.state, "unavailable")
+            verify(presentation.tooltip.indexOf("Authentication status unavailable") >= 0)
+            verify(presentation.tooltip.indexOf("Signed out") < 0)
+            verify(presentation.tooltip.indexOf("Idle") < 0)
+        }
+        presentation.authenticationKnown = true
+        verify(presentation.tooltip.indexOf("sign in to resume syncing") >= 0)
     }
 
     function test_connection_and_authentication_override_stale_status() {

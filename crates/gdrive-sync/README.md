@@ -218,6 +218,15 @@ feature in packaged binaries.
   caches with unknown expiry). Concurrent operations share one refresh; tokens
   are persisted before installation. A sign-out or newer sign-in invalidates
   in-flight refreshes so they cannot overwrite or recreate the token cache.
+  `is_authenticated`/`subscribe_authentication` expose loaded-session state.
+  Missing renewal credentials on an expired token, `invalid_grant`, or a second
+  401 after renewal marks that session as requiring sign-in, without deleting
+  its cache. Transport/timeouts and malformed responses do not sign the user
+  out. Rejections are scoped to the session generation and access token, so late
+  replies cannot invalidate a newer sign-in or refreshed token.
+  A successful, persisted renewal clears a concurrent rejection of the old
+  token and republishes authenticated state, without reviving a newer signed-out
+  or replaced session.
   OAuth uses a separate prebuilt, no-redirect HTTP client with a 5-second
   connection and 15-second request/body limit; refresh including lock waiting
   is bounded to 20 seconds and remains inside the 25-second browse deadline.

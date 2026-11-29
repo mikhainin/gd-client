@@ -34,6 +34,7 @@ class FakeDrive:
         self.requests = []
         self.errors = []
         self.fail_media = False
+        self.reject_credentials = False
         self.generated = 0
         self.put("seed", INITIAL)
 
@@ -103,6 +104,8 @@ class FakeDrive:
                 query = parse_qs(url.query)
                 path = url.path.removeprefix("/drive/v3")
                 drive.requests.append(f"{self.command} {url.path}")
+                if drive.reject_credentials:
+                    return self.reply({"error": "synthetic credential rejection"}, 401)
                 if self.command == "GET":
                     if path == "/changes/startPageToken":
                         return self.reply({"startPageToken": str(len(drive.changes))})
@@ -334,6 +337,20 @@ def smoke(args):
                 and snapshot().get("syncError") == ""
                 and "g-client - Idle" in snapshot().get("tooltips", [])
             ))
+            with drive.lock:
+                drive.reject_credentials = True
+            wait("rejected credentials show signed out in production window and tray", lambda: (
+                {"Sign in\u2026", "signed out"} <= set(snapshot().get("texts", []))
+                and any("Signed out - sign in to resume syncing" in text
+                        for text in snapshot().get("texts", []))
+                and any("Signed out - sign in to resume syncing" in tooltip
+                        for tooltip in snapshot().get("tooltips", []))
+                and "Sign out" not in snapshot().get("texts", [])
+                and "syncing" not in snapshot().get("texts", [])
+            ))
+            if not (run / "data/gdrive-client/oauth-token.json").exists():
+                raise RuntimeError("credential rejection deleted the token cache")
+            (run / "ui-signed-out.json").write_text(json.dumps(snapshot(), indent=2))
             # A final liveness check is mandatory even if the last predicate
             # happened to become true just before a child aborted.
             wait("all owned processes remain alive", lambda: True)
