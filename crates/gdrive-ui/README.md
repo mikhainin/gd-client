@@ -128,6 +128,10 @@ instead of overlapping content. Controls use implicit sizes and consistent
 6-pixel within-group / 12-pixel between-group spacing. The main window mirrors
 its layout for right-to-left locales. Cancel and the existing native/local
 folder-picker workflows are retained; this is not a Kirigami redesign.
+The logs viewer follows the same spacing, palette, implicit font sizing, and
+standard dialog-button conventions. Its source note, read errors, and log text
+scroll together in short or large-font windows, while Refresh and Close remain
+outside the scrolling content. Keyboard navigation keeps the log cursor visible.
 
 ## Drive folder paths
 

@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 
 Label {
-    id: control
     property bool folderEnabled: true
     property bool workerRunning: false
     property bool connected: false

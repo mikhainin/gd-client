@@ -18,6 +18,15 @@ Dialog {
     }
     onClosed: backend.cancelLogs()
 
+    function revealLogCursor() {
+        const cursor = logText.mapToItem(logContent, 0, logText.cursorRectangle.y)
+        const flickable = scroll.contentItem
+        if (cursor.y < flickable.contentY)
+            flickable.contentY = cursor.y
+        else if (cursor.y + logText.cursorRectangle.height > flickable.contentY + scroll.availableHeight)
+            flickable.contentY = cursor.y + logText.cursorRectangle.height - scroll.availableHeight
+    }
+
     Shortcut {
         sequences: [StandardKey.Refresh, "Ctrl+R"]
         enabled: dialog.visible && !dialog.backend.logsLoading
@@ -38,33 +47,38 @@ Dialog {
         }
     }
 
-    contentItem: Column {
-        Accessible.role: Accessible.Dialog
-        Accessible.name: dialog.title
-        spacing: 6
-        Label {
-            width: parent.width
-            text: qsTr("Last 200 gdrived.service journal entries from this boot. Refresh to update. Source-run daemon output is not included.")
-            wrapMode: Text.WordWrap
-        }
-        Label {
-            objectName: "logsReadState"
-            width: parent.width
-            visible: text.length > 0
-            text: dialog.backend.logsLoading ? qsTr("Loading logs\u2026")
-                : dialog.backend.logsError ? dialog.backend.logsError
-                : !dialog.backend.logsText ? qsTr("No daemon journal entries found for this boot.") : ""
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-        }
-        ScrollView {
-            width: parent.width
-            height: Math.max(0, parent.height - y)
-            clip: true
-            contentWidth: availableWidth
+    contentItem: ScrollView {
+        id: scroll
+        objectName: "logsScroll"
+        contentWidth: availableWidth
+        clip: true
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+        Column {
+            id: logContent
+            Accessible.role: Accessible.Dialog
+            Accessible.name: dialog.title
+            width: scroll.availableWidth
+            spacing: 6
+            Label {
+                width: parent.width
+                text: qsTr("Last 200 gdrived.service journal entries from this boot. Refresh to update. Source-run daemon output is not included.")
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                objectName: "logsReadState"
+                width: parent.width
+                visible: text.length > 0
+                text: dialog.backend.logsLoading ? qsTr("Loading logs\u2026")
+                    : dialog.backend.logsError ? dialog.backend.logsError
+                    : !dialog.backend.logsText ? qsTr("No daemon journal entries found for this boot.") : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+            }
             TextArea {
                 id: logText
                 objectName: "logsTextArea"
+                width: parent.width
                 text: dialog.backend.logsText
                 readOnly: true
                 selectByMouse: true
@@ -72,6 +86,10 @@ Dialog {
                 wrapMode: TextEdit.WrapAnywhere
                 font.family: "monospace"
                 Accessible.name: qsTr("Daemon log entries")
+                onCursorRectangleChanged: {
+                    if (activeFocus)
+                        dialog.revealLogCursor()
+                }
             }
         }
     }

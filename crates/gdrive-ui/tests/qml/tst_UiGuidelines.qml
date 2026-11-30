@@ -169,13 +169,32 @@ TestCase {
         var actions = findChild(row, "syncFolderActions")
         var remove = findChild(row, "removeSyncFolderButton")
         tryVerify(() => name.lineCount > 1 && remove.y > 0)
-        verify(row.height >= name.height + path.height + actions.height)
+        tryVerify(() => row.height >= name.height + path.height + actions.height)
         compare(name.textFormat, Text.PlainText)
         compare(path.textFormat, Text.PlainText)
         verify(path.font.pointSize >= 18)
         verify(remove.x + remove.width <= actions.width)
         remove.Accessible.pressAction()
         compare(backend.removedId, "folder")
+    }
+
+    function test_folder_errors_are_literal_wrapped_and_follow_palette() {
+        var row = createTemporaryObject(rowComponent, testCase)
+        verify(row !== null)
+        row.font.pointSize = 18
+        row.syncStatus = { syncing: true, errors: ["<b>credentials not configured</b> " + "error".repeat(80)] }
+        var error = findChild(row, "syncFolderError")
+        var status = findChild(row, "syncFolderStatus")
+        compare(status.text, "Sync error")
+        compare(error.textFormat, Text.PlainText)
+        compare(error.text, row.syncStatus.errors[0])
+        compare(error.color, error.palette.windowText)
+        compare(status.color, status.palette.windowText)
+        tryVerify(() => error.lineCount > 1 && row.height >= error.y + error.height)
+        verify(error.width <= row.availableWidth)
+        row.syncStatus = { syncing: false, errors: [] }
+        compare(status.text, "Idle")
+        verify(!error.visible)
     }
 
     function test_drive_controls_scroll_into_view_on_tab_data() {

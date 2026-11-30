@@ -95,10 +95,36 @@ TestCase {
         findChild(dialog, "refreshLogsButton").Accessible.pressAction()
         compare(backend.requests, 2)
         verify(backend.logsLoading)
+        verify(dialog.visible)
         compare(backend.logsError, "")
         backend.logsLoading = false
         backend.logsText = "recovered"
         compare(text.text, "recovered")
         verify(!state.visible)
+    }
+
+    function test_small_large_font_viewer_scrolls_and_keyboard_refreshes() {
+        dialog.width = 456
+        dialog.height = 296
+        dialog.font.pointSize = 18
+        backend.logsLoading = false
+        backend.logsText = "Long journal entry ".repeat(100)
+        var scroll = findChild(dialog, "logsScroll")
+        var text = findChild(dialog, "logsTextArea")
+        tryVerify(() => scroll.contentHeight > scroll.availableHeight)
+        verify(text.font.pointSize >= 18)
+        verify(text.width <= scroll.availableWidth)
+        text.forceActiveFocus()
+        text.cursorPosition = text.length
+        tryVerify(() => scroll.contentItem.contentY > 0)
+        keyClick(Qt.Key_R, Qt.ControlModifier)
+        compare(backend.requests, 2)
+        verify(backend.logsLoading)
+        keyClick(Qt.Key_R, Qt.ControlModifier)
+        compare(backend.requests, 2)
+        var close = dialog.standardButton(Dialog.Close)
+        verify(close.mapToItem(dialog.contentItem, 0, 0).y >= scroll.height)
+        close.Accessible.pressAction()
+        tryCompare(dialog, "visible", false)
     }
 }
