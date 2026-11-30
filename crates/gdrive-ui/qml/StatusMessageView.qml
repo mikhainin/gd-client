@@ -10,11 +10,9 @@ ScrollView {
     clip: true
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-    Label {
+    CopyableMessage {
         id: message
         objectName: "statusMessageText"
         width: control.availableWidth
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
     }
 }

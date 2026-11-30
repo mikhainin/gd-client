@@ -91,6 +91,8 @@ TestCase {
         compare(text.selectedText, backend.logsText)
         backend.logsError = "Reading daemon logs timed out."
         compare(state.text, backend.logsError)
+        state.selectAll()
+        compare(state.selectedText, backend.logsError)
         compare(text.text, backend.logsText)
         findChild(dialog, "refreshLogsButton").Accessible.pressAction()
         compare(backend.requests, 2)

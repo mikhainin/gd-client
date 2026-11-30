@@ -93,7 +93,10 @@ errors, and **Sync error** takes precedence over activity for that folder.
 Folder errors appear beneath the path; the window's overall status includes
 the same error details as the tray. The overall status scrolls within at most
 one third of the content height, keeping the folder list and its controls
-accessible even with many errors or large fonts. **Starting…** means enabled without a
+accessible even with many errors or large fonts. Window status, per-folder errors, Drive
+browse errors, and journal-read errors are read-only selectable text: select
+with the mouse, or focus with Tab and use Ctrl+A / Ctrl+C to copy the full
+message. Markup-like content stays literal. **Starting…** means enabled without a
 worker or status entry, **Paused** means disabled, and missing status is
 explicitly unavailable, never inferred as syncing from worker lifetime.
 Closing the window hides it; the tray toggles Show/Hide and
@@ -356,6 +359,8 @@ Run these from the workspace root:
   button actions, switch bindings after failed changes, tray precedence/SVGs,
   per-folder idle/activity/error precedence, and log-viewer refresh, errors,
   literal selectable text, and responsive closing during loading.
+  Error-message checks exercise mouse selection, Tab focus, native clipboard
+  copying, and read-only protection.
   UI-convention cases also cover narrow/large-font rows, toolbar keyboard actions,
   overflowing breadcrumbs, and Add validation, focus, scrolling, and cancellation.
   The double implements request cancellation; these tests alone do not verify
