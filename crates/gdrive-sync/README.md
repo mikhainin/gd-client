@@ -19,6 +19,9 @@ feature in packaged binaries.
   polls Drive's Changes API for remote changes, including newly created items.
   Transfers are sequential within each folder; enabled folders have separate
   workers. A missing Drive folder ID selects "My Drive" (`root`).
+  `drive_folder_name` resolves non-root folder names from Drive metadata for
+  automatic display names, rejecting missing, trashed, or non-folder items
+  within a 25-second overall deadline while preserving timeout causes.
   Enabled local roots must not overlap, including symlink/bind-mount aliases
   and backing trees reachable through nested mounts. Enabled folder UUIDs must
   also be unique, even for disjoint roots.

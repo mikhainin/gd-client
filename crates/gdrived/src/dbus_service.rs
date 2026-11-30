@@ -385,6 +385,10 @@ impl GDriveService {
         owner_group: String,
         enabled: bool,
     ) -> zbus::fdo::Result<String> {
+        let (original, session_revision) = {
+            let state = self.state.lock().await;
+            (state.config.clone(), state.session_revision)
+        };
         let mut folder = SyncFolder::new(
             display_name,
             PathBuf::from(local_path),
@@ -403,13 +407,27 @@ impl GDriveService {
         } else {
             Some(drive_folder_path)
         };
+        if folder.display_name.trim().is_empty() {
+            let remote_name = match folder.drive_folder_id.as_deref() {
+                Some(id) => self.engine.drive_folder_name(id).await.map_err(|error| {
+                    drive_request_error("Cannot look up the Drive folder name", error)
+                })?,
+                None => "My Drive".into(),
+            };
+            let local_name = folder
+                .local_path
+                .file_name()
+                .unwrap_or(folder.local_path.as_os_str())
+                .to_string_lossy();
+            folder.display_name = if remote_name == local_name {
+                remote_name
+            } else {
+                format!("{remote_name} / {local_name}")
+            };
+        }
         folder.enabled = enabled;
         let id = folder.id;
 
-        let (original, session_revision) = {
-            let state = self.state.lock().await;
-            (state.config.clone(), state.session_revision)
-        };
         let mut config = original.clone();
         config.sync_folders.push(folder.clone());
         if enabled {
@@ -589,16 +607,7 @@ impl GDriveService {
         )
         .await
         .map_err(|_| zbus::fdo::Error::Timeout("listing Drive folders exceeded 27 seconds".into()))?
-        .map_err(|e| match e {
-            SyncError::NotAuthenticated | SyncError::ReauthenticationRequired => {
-                zbus::fdo::Error::AccessDenied(format!("Cannot browse Google Drive: {e}"))
-            }
-            SyncError::Timeout { .. } => zbus::fdo::Error::Timeout(e.to_string()),
-            SyncError::Http(ref error) if error.is_timeout() => {
-                zbus::fdo::Error::Timeout(format!("failed to list Drive folders: {e}"))
-            }
-            _ => zbus::fdo::Error::Failed(format!("failed to list Drive folders: {e}")),
-        })
+        .map_err(|error| drive_request_error("Cannot browse Google Drive", error))
     }
 
     #[zbus(signal)]
@@ -609,6 +618,18 @@ impl GDriveService {
 
     #[zbus(signal)]
     async fn sign_in_failed(emitter: &SignalEmitter<'_>, message: &str) -> zbus::Result<()>;
+}
+
+fn drive_request_error(context: &str, error: SyncError) -> zbus::fdo::Error {
+    let message = format!("{context}: {error}");
+    match error {
+        SyncError::NotAuthenticated | SyncError::ReauthenticationRequired => {
+            zbus::fdo::Error::AccessDenied(message)
+        }
+        SyncError::Timeout { .. } => zbus::fdo::Error::Timeout(message),
+        SyncError::Http(ref source) if source.is_timeout() => zbus::fdo::Error::Timeout(message),
+        _ => zbus::fdo::Error::Failed(message),
+    }
 }
 
 fn parse_uuid(id: &str) -> zbus::fdo::Result<Uuid> {
@@ -1050,6 +1071,58 @@ mod tests {
             .await
             .unwrap();
         assert!(!fixture.service.state.lock().await.config.sync_folders[0].enabled);
+    }
+
+    #[tokio::test]
+    async fn blank_display_names_are_generated_and_persisted() {
+        let fixture = Fixture::new(AppConfig::default());
+        for (index, (name, drive_id, local, expected)) in [
+            ("", "", "Documents/", "My Drive / Documents"),
+            (" \t ", "root", "My Drive/", "My Drive"),
+            (" Custom name ", "", "Custom", " Custom name "),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fixture
+                .service
+                .add_sync_folder(
+                    name.into(),
+                    drive_id.into(),
+                    "".into(),
+                    fixture.root.join(local).to_string_lossy().into(),
+                    "".into(),
+                    "".into(),
+                    false,
+                )
+                .await
+                .unwrap();
+            let loaded = AppConfig::load_from(&fixture.service.config_path).unwrap();
+            assert_eq!(loaded.sync_folders[index].display_name, expected);
+            assert_eq!(fixture.service.list_sync_folders().await[index].1, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_name_lookup_does_not_save_or_start_a_folder() {
+        let fixture = Fixture::new(AppConfig::default());
+        let error = fixture
+            .service
+            .add_sync_folder(
+                "".into(),
+                "manual-id".into(),
+                "".into(),
+                fixture.root.join("Documents").to_string_lossy().into(),
+                "".into(),
+                "".into(),
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, zbus::fdo::Error::AccessDenied(_)));
+        assert!(!fixture.service.config_path.exists());
+        assert!(fixture.service.list_sync_folders().await.is_empty());
+        assert!(fixture.service.engine.running_folders().is_empty());
     }
 
     #[tokio::test]

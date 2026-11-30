@@ -117,7 +117,7 @@ TestCase {
         compare(backend.submissions.length, 0)
         name.text = "   "
         local.text = "/tmp/documents"
-        verify(!add.enabled)
+        verify(add.enabled)
         name.text = "Documents"
         local.text = "relative/path"
         verify(!add.enabled)
@@ -137,6 +137,26 @@ TestCase {
         tryCompare(dialog, "visible", false)
         compare(name.text, "")
         compare(local.text, "")
+    }
+
+    function test_optional_display_name_data() {
+        return [
+            {tag: "empty", name: ""},
+            {tag: "whitespace", name: "   "}
+        ]
+    }
+
+    function test_optional_display_name(data) {
+        var dialog = openAdd()
+        var name = findChild(dialog, "displayNameField")
+        name.text = data.name
+        findChild(dialog, "localPathField").text = "/tmp/documents"
+        var add = dialog.standardButton(Dialog.Ok)
+        verify(add.enabled)
+        add.Accessible.pressAction()
+        compare(backend.submissions.length, 1)
+        compare(backend.submissions[0].name, data.name)
+        tryCompare(dialog, "visible", false)
     }
 
     function test_small_add_dialog_scrolls_and_cancel_preserves_fields() {

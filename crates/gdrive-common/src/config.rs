@@ -22,7 +22,8 @@ pub struct SyncFolder {
     /// renaming a folder doesn't lose sync history.
     pub id: Uuid,
 
-    /// Human readable name shown in the UI (defaults to the Drive folder name).
+    /// Human-readable name shown in the UI. AddSyncFolder generates blank names
+    /// from the remote and local folder names.
     pub display_name: String,
 
     /// The Google Drive folder id (the `id` field from the Drive API), or

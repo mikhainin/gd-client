@@ -6,8 +6,7 @@ Dialog {
     objectName: "addFolderDialog"
     required property var backend
     signal localBrowserRequested()
-    readonly property bool validInput: displayNameField.text.trim().length > 0
-        && localPathField.text.startsWith("/")
+    readonly property bool validInput: localPathField.text.startsWith("/")
     title: qsTr("Add sync folder")
     modal: true
     padding: 12
@@ -89,13 +88,13 @@ Dialog {
             width: scroll.availableWidth
             spacing: 6
 
-            Label { text: qsTr("Display name:") }
+            Label { text: qsTr("Display name (optional):") }
             TextField {
                 id: displayNameField
                 objectName: "displayNameField"
                 width: parent.width
                 Accessible.name: qsTr("Display name")
-                placeholderText: qsTr("Documents")
+                placeholderText: qsTr("Automatic: remote / local")
                 onActiveFocusChanged: {
                     if (activeFocus)
                         dialog.revealField(this)
@@ -137,7 +136,7 @@ Dialog {
             }
             Label {
                 width: parent.width
-                text: qsTr("Enter a display name and an absolute local folder path.")
+                text: qsTr("Enter an absolute local folder path. Leave the display name blank to use remote / local, or just the remote name when both names match.")
                 wrapMode: Text.WordWrap
             }
             Label { text: qsTr("Owner user (optional):") }

@@ -65,6 +65,8 @@ pub trait GDrive1 {
 
     /// Adds a new sync folder and, if `enabled` is true, starts synchronising
     /// it immediately. Returns the new folder's generated id.
+    /// A blank display name uses `remote / local`, or just `remote` for matching
+    /// folder names. Non-root names are looked up on Drive before saving.
     #[allow(clippy::too_many_arguments)]
     fn add_sync_folder(
         &self,
