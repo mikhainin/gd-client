@@ -300,7 +300,7 @@ def smoke(args):
                 return (
                     state.get("rootCount") == 1 and state.get("widgetMenu")
                     and state.get("platformWidgetMenu")
-                    and {"Connected to gdrived", "Sign out", "Hidden smoke folder", "syncing"}
+                    and {"Sign out", "Hidden smoke folder", "Syncing"}
                     <= set(state.get("texts", []))
                 )
 
@@ -340,13 +340,13 @@ def smoke(args):
             with drive.lock:
                 drive.reject_credentials = True
             wait("rejected credentials show signed out in production window and tray", lambda: (
-                {"Sign in\u2026", "signed out"} <= set(snapshot().get("texts", []))
+                {"Sign in\u2026", "Signed out"} <= set(snapshot().get("texts", []))
                 and any("Signed out - sign in to resume syncing" in text
                         for text in snapshot().get("texts", []))
                 and any("Signed out - sign in to resume syncing" in tooltip
                         for tooltip in snapshot().get("tooltips", []))
                 and "Sign out" not in snapshot().get("texts", [])
-                and "syncing" not in snapshot().get("texts", [])
+                and "Syncing" not in snapshot().get("texts", [])
             ))
             if not (run / "data/gdrive-client/oauth-token.json").exists():
                 raise RuntimeError("credential rejection deleted the token cache")

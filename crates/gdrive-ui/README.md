@@ -10,7 +10,9 @@ Qt6/QML desktop control panel for `gdrived`, built with
   `GDrive1Proxy`, executed on a two-thread Tokio runtime. Request generations
   and abort handles reject obsolete completions and cancel abandoned work.
 - `qml/main.qml` — window, tray, authentication, and folder controls; uses
-  `Row`/`Column` rather than requiring `QtQuick.Layouts`.
+  `Row`/`Column`/`Flow` rather than requiring `QtQuick.Layouts`.
+- `qml/SyncFolderDelegate.qml` and `qml/AddSyncFolderDialog.qml` — responsive
+  folder rows and the scrollable Add form.
 - `qml/DriveFolderDialog.qml` — asynchronous Drive folder browser.
 - `qml/DriveFolderSelection.qml` and `qml/DriveFolderPath.qml` — pending
   ID/path selection and the shared readable path display.
@@ -72,14 +74,39 @@ and creating a subfolder. Local paths can also be typed directly. Accepting
 Add clears the name, Drive selection, and local path immediately, even if the
 daemon later rejects the request; owner fields remain. Canceling Add preserves
 its pending fields. There is no edit operation for existing entries.
+The **Add** action stays disabled until the display name contains non-whitespace
+text and the local path is absolute, and while a mutation or local picker is
+pending. Opening the dialog focuses the display name.
+The built-in browser enables **Create** only for a nonempty single folder name,
+excluding `.`, `..`, and names containing `/` or `\`; revealing the name field
+focuses it.
 **Remove** stops/removes the configuration without deleting its local or remote
 files and has no confirmation dialog.
 
-Folder-row labels use worker lifetime: **syncing** means a worker is running
-(possibly idle or waiting to retry), **starting…** means enabled with no
-running worker, and **paused** means disabled. Use the tray for actual activity
+Folder-row labels use worker lifetime: **Syncing** means a worker is running
+(possibly idle or waiting to retry), **Starting…** means enabled with no
+running worker, and **Paused** means disabled. Use the tray for actual activity
 and engine errors. Closing the window hides it; the tray toggles Show/Hide and
 **Quit** exits only the UI, leaving the daemon running.
+
+## Desktop UI conventions
+
+The UI follows [KDE's Human Interface Guidelines](https://develop.kde.org/hig/)
+using standard Qt Quick Controls without requiring Kirigami. Toolbar actions use
+tool buttons with theme icons where available and keyboard-focus/hover tooltips;
+text remains visible when an icon theme is absent. **Ctrl+N** opens Add;
+**Ctrl+R** and the platform refresh shortcut refresh status.
+
+Toolbar and folder actions wrap at narrow widths. Rows use the system font size,
+palette text colors, literal folder names, and elided paths instead of fixed
+small fonts or red/green status labels. State is always expressed in words.
+The Add form scrolls focused fields, both Browse buttons, and Advanced controls
+into view in short windows. Drive breadcrumbs scroll horizontally and reveal the
+current folder after navigation, including pointer navigation into nested folders,
+instead of overlapping content. Controls use implicit sizes and consistent
+6-pixel within-group / 12-pixel between-group spacing. The main window mirrors
+its layout for right-to-left locales. Cancel and the existing native/local
+folder-picker workflows are retained; this is not a Kirigami redesign.
 
 ## Drive folder paths
 
@@ -299,6 +326,8 @@ Run these from the workspace root:
   retry/errors, cancellation/late replies, heartbeat responsiveness, navigation,
   ID/path selection and manual editing, readable/literal/long paths, accessible
   button actions, switch bindings after failed changes, and tray precedence/SVGs.
+  UI-convention cases also cover narrow/large-font rows, toolbar keyboard actions,
+  overflowing breadcrumbs, and Add validation, focus, scrolling, and cancellation.
   The double implements request cancellation; these tests alone do not verify
   the Rust bridge or a real D-Bus deadline.
 - `verify-icons` uses the production `QApplication` factory, constructs/triggers

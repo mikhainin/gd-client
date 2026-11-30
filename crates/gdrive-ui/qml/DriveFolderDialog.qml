@@ -12,8 +12,9 @@ Dialog {
         Accessible.name: dialog.title
         delegate: AccessibleButton {}
     }
-    width: Math.min(420, parent.width - 40)
-    height: Math.min(420, parent.height - 40)
+    padding: 12
+    width: Math.min(480, parent.width - 24)
+    height: Math.min(480, parent.height - 24)
 
     required property var backend
     property var pathStack: [{ id: "", name: qsTr("My Drive") }]
@@ -52,23 +53,51 @@ Dialog {
         anchors.fill: parent
         spacing: 6
 
-        Row {
+        Flickable {
+            id: breadcrumbs
+            objectName: "driveFolderBreadcrumbs"
             width: parent.width
-            spacing: 4
-            Repeater {
-                model: dialog.pathStack
-                delegate: AccessibleButton {
-                    text: modelData.name
-                    flat: true
-                    Accessible.name: qsTr("Browse %1").arg(modelData.name)
-                    onClicked: dialog.goTo(index)
+            height: breadcrumbRow.implicitHeight
+            contentWidth: breadcrumbRow.implicitWidth
+            contentHeight: height
+            clip: true
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            function revealCurrentFolder() {
+                breadcrumbRow.forceLayout()
+                var button = breadcrumbButtons.itemAt(breadcrumbButtons.count - 1)
+                if (button)
+                    contentX = Math.max(originX, Math.min(button.x,
+                        originX + Math.max(0, contentWidth - width)))
+            }
+            onContentWidthChanged: Qt.callLater(revealCurrentFolder)
+            onWidthChanged: Qt.callLater(revealCurrentFolder)
+            ScrollBar.horizontal: ScrollBar {}
+            Row {
+                id: breadcrumbRow
+                spacing: 6
+                Repeater {
+                    id: breadcrumbButtons
+                    objectName: "driveFolderBreadcrumbButtons"
+                    model: dialog.pathStack
+                    delegate: AccessibleToolButton {
+                        width: Math.min(implicitWidth, breadcrumbs.width)
+                        text: modelData.name
+                        Accessible.name: qsTr("Browse %1").arg(modelData.name)
+                        onActiveFocusChanged: {
+                            if (activeFocus)
+                                breadcrumbs.contentX = Math.max(0, Math.min(x,
+                                    breadcrumbs.contentWidth - breadcrumbs.width))
+                        }
+                        onClicked: dialog.goTo(index)
+                    }
                 }
             }
         }
 
         Item {
             width: parent.width
-            height: parent.height - 90
+            height: Math.max(0, parent.height - breadcrumbs.height - selectButton.height - 2 * parent.spacing)
 
             ListView {
                 id: folderList
@@ -77,9 +106,9 @@ Dialog {
                 clip: true
                 visible: !dialog.loading && !dialog.errorMessage
                 model: dialog.entries
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AlwaysOn; width: 14 }
+                ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
-                    width: ListView.view.width
+                    width: ListView.view.width - (folderList.ScrollBar.vertical.visible ? folderList.ScrollBar.vertical.width : 0)
                     text: modelData.name
                     Accessible.name: qsTr("Open folder %1").arg(modelData.name)
                     Accessible.onPressAction: {
@@ -99,7 +128,7 @@ Dialog {
                 }
                 Label {
                     objectName: "driveFoldersLoadingLabel"
-                    text: qsTr("Loading Drive folders...")
+                    text: qsTr("Loading Drive folders\u2026")
                 }
             }
 
@@ -126,16 +155,19 @@ Dialog {
                 objectName: "driveFoldersEmptyLabel"
                 anchors.centerIn: parent
                 visible: !dialog.loading && !dialog.errorMessage && dialog.entries.length === 0
-                text: qsTr("No sub-folders here.")
-                opacity: 0.6
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: qsTr("No subfolders here.")
             }
         }
 
         AccessibleButton {
+            id: selectButton
             objectName: "selectDriveFolderButton"
             width: parent.width
             enabled: !dialog.loading && !dialog.errorMessage
-            text: qsTr("Select \"%1\"").arg(dialog.currentFolder().name)
+            text: qsTr("Select Folder")
             Accessible.name: qsTr("Select this folder")
             Accessible.description: dialog.pathStack.map(entry => entry.name).join("/")
             onClicked: {

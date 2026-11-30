@@ -135,7 +135,9 @@ TestCase {
         compare(findChild(dialog, "driveFoldersErrorLabel").text, "Drive request timed out")
         verify(!findChild(dialog, "driveFoldersEmptyLabel").visible)
         verify(!findChild(dialog, "selectDriveFolderButton").enabled)
-        mouseClick(findChild(dialog, "retryDriveFoldersButton"))
+        var retry = findChild(dialog, "retryDriveFoldersButton")
+        waitForRendering(retry)
+        mouseClick(retry)
         compare(backend.requests, 2)
         compare(dialog.loading, true)
         compare(dialog.errorMessage, "")
@@ -171,7 +173,9 @@ TestCase {
 
     function test_root_and_nested_selection_values() {
         backend.complete(backend.generation, [], "")
-        mouseClick(findChild(dialog, "selectDriveFolderButton"))
+        var select = findChild(dialog, "selectDriveFolderButton")
+        waitForRendering(select)
+        mouseClick(select)
         compare(selection.count, 1)
         compare(selection.signalArguments[0][0], "")
         compare(selection.signalArguments[0][1], "My Drive")
@@ -296,6 +300,24 @@ TestCase {
         compare(dialog.currentFolder().id, "")
     }
 
+    function test_long_breadcrumbs_scroll_without_overlapping_folder_list() {
+        for (var i = 0; i < 5; i++)
+            dialog.enterFolder("child" + i, "Long folder name " + i)
+        backend.complete(backend.generation, [], "")
+        var breadcrumbs = findChild(dialog, "driveFolderBreadcrumbs")
+        var list = findChild(dialog, "driveFolderList")
+        var select = findChild(dialog, "selectDriveFolderButton")
+        tryVerify(() => breadcrumbs.contentWidth > breadcrumbs.width)
+        compare(breadcrumbs.clip, true)
+        verify(list.height > 0)
+        verify(select.y >= breadcrumbs.y + breadcrumbs.height)
+        compare(select.text, "Select Folder")
+        select.forceActiveFocus()
+        keyClick(Qt.Key_Space)
+        compare(selection.count, 1)
+        compare(selection.signalArguments[0][0], "child4")
+    }
+
     function test_close_and_reopen_rejects_late_results() {
         var old = backend.generation
         dialog.close()
@@ -307,5 +329,36 @@ TestCase {
         compare(dialog.entries.length, 0)
         backend.complete(backend.generation, [{id: "new", name: "New"}], "")
         compare(dialog.entries[0].id, "new")
+    }
+
+    function test_pointer_navigation_reveals_current_breadcrumb() {
+        var breadcrumbs = findChild(dialog, "driveFolderBreadcrumbs")
+        var list = findChild(dialog, "driveFolderList")
+        var buttons = findChild(dialog, "driveFolderBreadcrumbButtons")
+        for (var i = 0; i < 5; i++) {
+            var name = "Nested folder " + i
+            backend.complete(backend.generation, [{id: "child" + i, name: name}], "")
+            tryCompare(list, "count", 1)
+            var entry = list.itemAtIndex(0)
+            verify(entry !== null)
+            waitForRendering(entry)
+            mouseClick(entry)
+            compare(dialog.currentFolder().name, name)
+            tryVerify(() => {
+                var current = buttons.itemAt(buttons.count - 1)
+                if (!current)
+                    return false
+                if (current.text !== name)
+                    return false
+                if (current.x <= 0)
+                    return false
+                var x = current.mapToItem(breadcrumbs, 0, 0).x
+                return x >= -1 && x + current.width <= breadcrumbs.width + 1
+            })
+        }
+        verify(breadcrumbs.contentWidth > breadcrumbs.width)
+        verify(breadcrumbs.contentX > breadcrumbs.originX)
+        dialog.goTo(0)
+        tryVerify(() => Math.abs(breadcrumbs.contentX - breadcrumbs.originX) < 1)
     }
 }
