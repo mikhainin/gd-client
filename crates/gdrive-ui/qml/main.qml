@@ -192,11 +192,11 @@ ApplicationWindow {
             text: qsTr("Sync folders")
             font.bold: true
         }
-        Label {
+        StatusMessageView {
+            objectName: "syncStatusMessage"
             text: trayPresentation.tooltip + (syncManager.statusMessage ? "\n" + syncManager.statusMessage : "")
-            textFormat: Text.PlainText
             width: parent.width
-            wrapMode: Text.Wrap
+            maximumHeight: parent.height / 3
         }
 
         ListView {

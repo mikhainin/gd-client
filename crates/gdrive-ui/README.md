@@ -91,7 +91,9 @@ Folder rows and the tray use the same engine status snapshots: **Syncing**
 means actual activity, **Idle** means a worker is waiting without outstanding
 errors, and **Sync error** takes precedence over activity for that folder.
 Folder errors appear beneath the path; the window's overall status includes
-the same error details as the tray. **Starting…** means enabled without a
+the same error details as the tray. The overall status scrolls within at most
+one third of the content height, keeping the folder list and its controls
+accessible even with many errors or large fonts. **Starting…** means enabled without a
 worker or status entry, **Paused** means disabled, and missing status is
 explicitly unavailable, never inferred as syncing from worker lifetime.
 Closing the window hides it; the tray toggles Show/Hide and

@@ -13,6 +13,7 @@ fn main() {
             .qml_file("qml/main.qml")
             .qml_file("qml/TrayPresentation.qml")
             .qml_file("qml/FolderStatusLabel.qml")
+            .qml_file("qml/StatusMessageView.qml")
             .qml_file("qml/LogsDialog.qml")
             .qml_file("qml/AccessibleButton.qml")
             .qml_file("qml/AccessibleToolButton.qml")
