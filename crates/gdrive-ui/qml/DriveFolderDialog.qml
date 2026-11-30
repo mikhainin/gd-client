@@ -63,13 +63,25 @@ Dialog {
             clip: true
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
+            function revealCurrentFolder() {
+                breadcrumbRow.forceLayout()
+                var button = breadcrumbButtons.itemAt(breadcrumbButtons.count - 1)
+                if (button)
+                    contentX = Math.max(originX, Math.min(button.x,
+                        originX + Math.max(0, contentWidth - width)))
+            }
+            onContentWidthChanged: Qt.callLater(revealCurrentFolder)
+            onWidthChanged: Qt.callLater(revealCurrentFolder)
             ScrollBar.horizontal: ScrollBar {}
             Row {
                 id: breadcrumbRow
                 spacing: 6
                 Repeater {
+                    id: breadcrumbButtons
+                    objectName: "driveFolderBreadcrumbButtons"
                     model: dialog.pathStack
                     delegate: AccessibleToolButton {
+                        width: Math.min(implicitWidth, breadcrumbs.width)
                         text: modelData.name
                         Accessible.name: qsTr("Browse %1").arg(modelData.name)
                         onActiveFocusChanged: {

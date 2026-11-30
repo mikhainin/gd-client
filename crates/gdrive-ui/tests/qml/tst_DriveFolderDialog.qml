@@ -330,4 +330,35 @@ TestCase {
         backend.complete(backend.generation, [{id: "new", name: "New"}], "")
         compare(dialog.entries[0].id, "new")
     }
+
+    function test_pointer_navigation_reveals_current_breadcrumb() {
+        var breadcrumbs = findChild(dialog, "driveFolderBreadcrumbs")
+        var list = findChild(dialog, "driveFolderList")
+        var buttons = findChild(dialog, "driveFolderBreadcrumbButtons")
+        for (var i = 0; i < 5; i++) {
+            var name = "Nested folder " + i
+            backend.complete(backend.generation, [{id: "child" + i, name: name}], "")
+            tryCompare(list, "count", 1)
+            var entry = list.itemAtIndex(0)
+            verify(entry !== null)
+            waitForRendering(entry)
+            mouseClick(entry)
+            compare(dialog.currentFolder().name, name)
+            tryVerify(() => {
+                var current = buttons.itemAt(buttons.count - 1)
+                if (!current)
+                    return false
+                if (current.text !== name)
+                    return false
+                if (current.x <= 0)
+                    return false
+                var x = current.mapToItem(breadcrumbs, 0, 0).x
+                return x >= -1 && x + current.width <= breadcrumbs.width + 1
+            })
+        }
+        verify(breadcrumbs.contentWidth > breadcrumbs.width)
+        verify(breadcrumbs.contentX > breadcrumbs.originX)
+        dialog.goTo(0)
+        tryVerify(() => Math.abs(breadcrumbs.contentX - breadcrumbs.originX) < 1)
+    }
 }
