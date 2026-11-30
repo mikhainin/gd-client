@@ -65,15 +65,14 @@ Dialog {
                 text: qsTr("Last 200 gdrived.service journal entries from this boot. Refresh to update. Source-run daemon output is not included.")
                 wrapMode: Text.WordWrap
             }
-            Label {
+            CopyableMessage {
                 objectName: "logsReadState"
                 width: parent.width
                 visible: text.length > 0
                 text: dialog.backend.logsLoading ? qsTr("Loading logs\u2026")
                     : dialog.backend.logsError ? dialog.backend.logsError
                     : !dialog.backend.logsText ? qsTr("No daemon journal entries found for this boot.") : ""
-                textFormat: Text.PlainText
-                wrapMode: Text.WrapAnywhere
+                wrapMode: TextEdit.WrapAnywhere
             }
             TextArea {
                 id: logText

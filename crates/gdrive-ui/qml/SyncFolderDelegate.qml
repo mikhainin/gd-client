@@ -47,13 +47,12 @@ Frame {
             folderId: control.folder.driveFolderId
             folderPath: control.folder.driveFolderPath
         }
-        Label {
+        CopyableMessage {
             objectName: "syncFolderError"
             width: parent.width
             visible: folderStatus.errorText.length > 0
             text: folderStatus.errorText
-            textFormat: Text.PlainText
-            wrapMode: Text.WrapAnywhere
+            wrapMode: TextEdit.WrapAnywhere
         }
         Flow {
             objectName: "syncFolderActions"

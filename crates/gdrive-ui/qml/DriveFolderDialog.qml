@@ -137,12 +137,11 @@ Dialog {
                 anchors.centerIn: parent
                 spacing: 8
                 visible: !dialog.loading && dialog.errorMessage.length > 0
-                Label {
+                CopyableMessage {
                     objectName: "driveFoldersErrorLabel"
                     width: parent.width
                     text: dialog.errorMessage
-                    wrapMode: Text.WordWrap
-                    Accessible.name: text
+                    wrapMode: TextEdit.Wrap
                 }
                 AccessibleButton {
                     objectName: "retryDriveFoldersButton"
