@@ -19,6 +19,7 @@ TestCase {
         property bool connected: true
         property bool authenticationKnown: true
         property bool authenticated: true
+        property string syncState: "idle"
         property string driveFoldersJson: "[]"
         property string driveFoldersError: ""
         property bool driveFoldersLoading: false

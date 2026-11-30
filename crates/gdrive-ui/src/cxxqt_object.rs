@@ -275,6 +275,10 @@ pub mod qobject {
         #[qproperty(bool, refreshing)]
         #[qproperty(QString, sync_state, cxx_name = "syncState")]
         #[qproperty(QString, sync_error, cxx_name = "syncError")]
+        #[qproperty(QString, folder_status_json, cxx_name = "folderStatusJson")]
+        #[qproperty(QString, logs_text, cxx_name = "logsText")]
+        #[qproperty(QString, logs_error, cxx_name = "logsError")]
+        #[qproperty(bool, logs_loading, cxx_name = "logsLoading")]
         #[qproperty(QString, drive_folders_json, cxx_name = "driveFoldersJson")]
         #[qproperty(QString, drive_folders_error, cxx_name = "driveFoldersError")]
         #[qproperty(bool, drive_folders_loading, cxx_name = "driveFoldersLoading")]
@@ -334,6 +338,14 @@ pub mod qobject {
         #[cxx_name = "cancelDriveFolders"]
         fn cancel_drive_folders(self: Pin<&mut Self>);
 
+        #[qinvokable]
+        #[cxx_name = "refreshLogs"]
+        fn refresh_logs(self: Pin<&mut Self>);
+
+        #[qinvokable]
+        #[cxx_name = "cancelLogs"]
+        fn cancel_logs(self: Pin<&mut Self>);
+
         /// Creates a new local sub-folder named `name` directly inside
         /// `parent_path`, for the "New folder" button in the local folder
         /// browser. Returns whether it succeeded (sets `statusMessage` with
@@ -379,6 +391,10 @@ pub struct SyncManagerRust {
     refreshing: bool,
     sync_state: QString,
     sync_error: QString,
+    folder_status_json: QString,
+    logs_text: QString,
+    logs_error: QString,
+    logs_loading: bool,
     drive_folders_json: QString,
     drive_folders_error: QString,
     drive_folders_loading: bool,
@@ -396,6 +412,7 @@ pub struct SyncManagerRust {
     sign_in_deadline: PendingRequest,
     authentication_revision: u64,
     sync_status_watch: PendingRequest,
+    logs: PendingRequest,
 }
 
 impl Default for SyncManagerRust {
@@ -411,6 +428,10 @@ impl Default for SyncManagerRust {
             refreshing: false,
             sync_state: QString::from("starting"),
             sync_error: QString::from("Waiting for daemon sync status"),
+            folder_status_json: QString::from("[]"),
+            logs_text: QString::default(),
+            logs_error: QString::default(),
+            logs_loading: false,
             drive_folders_json: QString::from("[]"),
             drive_folders_error: QString::default(),
             drive_folders_loading: false,
@@ -428,6 +449,7 @@ impl Default for SyncManagerRust {
             sign_in_deadline: PendingRequest::default(),
             authentication_revision: 0,
             sync_status_watch: PendingRequest::default(),
+            logs: PendingRequest::default(),
         }
     }
 }
@@ -478,8 +500,25 @@ impl qobject::SyncManager {
         match dbus_client::spawn(dbus_client::watch_sync_status(move |event| {
             if let Err(error) = qt_thread.queue(move |mut object| {
                 let (state, error) = match event {
-                    SyncStatusEvent::Snapshot(snapshot) => summarize_sync_status(&snapshot),
-                    SyncStatusEvent::Unavailable(error) => ("unavailable", error),
+                    SyncStatusEvent::Snapshot(snapshot) => {
+                        match serde_json::to_string(&snapshot.folders) {
+                            Ok(json) => {
+                                object.as_mut().set_folder_status_json(QString::from(json));
+                                summarize_sync_status(&snapshot)
+                            }
+                            Err(error) => {
+                                object.as_mut().set_folder_status_json(QString::from("[]"));
+                                (
+                                    "unavailable",
+                                    format!("could not encode folder status: {error}"),
+                                )
+                            }
+                        }
+                    }
+                    SyncStatusEvent::Unavailable(error) => {
+                        object.as_mut().set_folder_status_json(QString::from("[]"));
+                        ("unavailable", error)
+                    }
                 };
                 object.as_mut().set_sync_state(QString::from(state));
                 object.as_mut().set_sync_error(QString::from(error));
@@ -834,6 +873,47 @@ impl qobject::SyncManager {
     pub fn cancel_drive_folders(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().browse.cancel();
         self.as_mut().set_drive_folders_loading(false);
+    }
+
+    pub fn refresh_logs(mut self: Pin<&mut Self>) {
+        if self.logs_loading {
+            return;
+        }
+        let generation = self.as_mut().rust_mut().logs.begin();
+        self.as_mut().set_logs_loading(true);
+        self.as_mut().set_logs_error(QString::default());
+        let qt_thread = self.qt_thread();
+        match dbus_client::spawn(async move {
+            let result = crate::logs::read().await;
+            if let Err(error) = qt_thread.queue(move |mut object| {
+                if !object.as_mut().rust_mut().logs.finish(generation) {
+                    return;
+                }
+                object.as_mut().set_logs_loading(false);
+                match result {
+                    Ok(text) => object.as_mut().set_logs_text(QString::from(text)),
+                    Err(error) => {
+                        tracing::warn!(%error, "daemon log read failed");
+                        object
+                            .as_mut()
+                            .set_logs_error(QString::from(error.to_string()));
+                    }
+                }
+            }) {
+                tracing::debug!("could not deliver daemon logs to Qt: {error:?}");
+            }
+        }) {
+            Ok(handle) => self.as_mut().rust_mut().logs.attach(handle),
+            Err(error) => {
+                self.as_mut().set_logs_loading(false);
+                self.as_mut().set_logs_error(QString::from(error));
+            }
+        }
+    }
+
+    pub fn cancel_logs(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().logs.cancel();
+        self.as_mut().set_logs_loading(false);
     }
 
     pub fn create_local_folder(

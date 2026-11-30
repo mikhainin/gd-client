@@ -18,6 +18,10 @@ Qt6/QML desktop control panel for `gdrived`, built with
   ID/path selection and the shared readable path display.
 - `qml/TrayPresentation.qml` — tray icon and tooltip selection from explicit
   connection, authentication, and engine-status properties.
+- `qml/FolderStatusLabel.qml` — per-folder activity/error presentation from the
+  same status subscription as the tray.
+- `qml/LogsDialog.qml`/`logs.rs` — read-only daemon journal viewer and bounded,
+  cancellable background journal reader.
 - `application.rs`/`application.h` — the Rust/C++ `QApplication` factory;
   `app_icon.rs`/`app_icon.h` set the embedded application icon.
 - `build.rs` — builds the QML module (`org.gclient.gdrive_ui`) via
@@ -83,11 +87,28 @@ focuses it.
 **Remove** stops/removes the configuration without deleting its local or remote
 files and has no confirmation dialog.
 
-Folder-row labels use worker lifetime: **Syncing** means a worker is running
-(possibly idle or waiting to retry), **Starting…** means enabled with no
-running worker, and **Paused** means disabled. Use the tray for actual activity
-and engine errors. Closing the window hides it; the tray toggles Show/Hide and
+Folder rows and the tray use the same engine status snapshots: **Syncing**
+means actual activity, **Idle** means a worker is waiting without outstanding
+errors, and **Sync error** takes precedence over activity for that folder.
+Folder errors appear beneath the path; the window's overall status includes
+the same error details as the tray. **Starting…** means enabled without a
+worker or status entry, **Paused** means disabled, and missing status is
+explicitly unavailable, never inferred as syncing from worker lifetime.
+Closing the window hides it; the tray toggles Show/Hide and
 **Quit** exits only the UI, leaving the daemon running.
+
+**View Logs** in the toolbar or tray opens a read-only, selectable plain-text
+viewer of the last 200 `gdrived.service` user-journal entries from this boot.
+It reads on opening; **Refresh** (or **Ctrl+R** / the platform refresh shortcut)
+updates the snapshot, and **Close** cancels a pending read. Reads run off the GUI
+thread with a five-second deadline, a 256 KiB output limit, and bounded child
+cleanup. Failures and an empty journal are shown explicitly; a failed refresh
+retains the previous snapshot alongside the error. This requires `journalctl`
+and access to the user journal; daemon output from a source-run terminal is
+not included. Logs may include private paths or sign-in URLs; review them
+before sharing. An OAuth-client-not-configured error requires configuring the
+daemon's [OAuth client](../gdrived/README.md#oauth-client-configuration); the
+viewer does not read credentials or change authentication settings.
 
 ## Desktop UI conventions
 
@@ -317,7 +338,8 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusi
 Run these from the workspace root:
 
 - Ordinary Rust tests cover cancellation/generations, a stalled connection
-  deadline, and status aggregation. Ignored tests use private daemon/portal
+  deadline, status aggregation, and journal output limits, failures, deadlines,
+  and child cancellation/reaping. Ignored tests use private daemon/portal
   doubles for authentication/status signals, ownership changes, subscription
   cleanup, ID/path transport, partial authentication failures, color-scheme
   values/types, polling, stale revisions, and timeout recovery. Run them
@@ -325,7 +347,9 @@ Run these from the workspace root:
 - Qt Quick tests load production components with a backend double: loading,
   retry/errors, cancellation/late replies, heartbeat responsiveness, navigation,
   ID/path selection and manual editing, readable/literal/long paths, accessible
-  button actions, switch bindings after failed changes, and tray precedence/SVGs.
+  button actions, switch bindings after failed changes, tray precedence/SVGs,
+  per-folder idle/activity/error precedence, and log-viewer refresh, errors,
+  literal selectable text, and responsive closing during loading.
   UI-convention cases also cover narrow/large-font rows, toolbar keyboard actions,
   overflowing breadcrumbs, and Add validation, focus, scrolling, and cancellation.
   The double implements request cancellation; these tests alone do not verify
