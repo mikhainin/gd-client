@@ -110,6 +110,13 @@ ApplicationWindow {
                 onTriggered: root.visible ? root.hide() : root.show()
             }
             Platform.MenuItem {
+                text: qsTr("View Logs")
+                onTriggered: {
+                    root.show()
+                    logsDialog.open()
+                }
+            }
+            Platform.MenuItem {
                 text: qsTr("Quit")
                 onTriggered: Qt.quit()
             }
@@ -123,6 +130,13 @@ ApplicationWindow {
         } catch (e) {
             return []
         }
+    }
+
+    property var folderStatuses: JSON.parse(syncManager.folderStatusJson)
+
+    LogsDialog {
+        id: logsDialog
+        backend: syncManager
     }
 
     header: ToolBar {
@@ -145,6 +159,11 @@ ApplicationWindow {
                 onClicked: syncManager.refresh()
             }
             AccessibleToolButton {
+                text: qsTr("View Logs")
+                icon.name: "view-log"
+                onClicked: logsDialog.open()
+            }
+            AccessibleToolButton {
                 text: !syncManager.authenticationKnown ? qsTr("Account status\u2026")
                     : syncManager.authenticated ? qsTr("Sign out") : qsTr("Sign in\u2026")
                 enabled: syncManager.connected && syncManager.authenticationKnown && !syncManager.busy
@@ -155,12 +174,12 @@ ApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.New]
-        enabled: !syncManager.busy && !addDialog.visible
+        enabled: !syncManager.busy && !addDialog.visible && !logsDialog.visible
         onActivated: addDialog.open()
     }
     Shortcut {
         sequences: [StandardKey.Refresh, "Ctrl+R"]
-        enabled: refreshButton.enabled
+        enabled: refreshButton.enabled && !logsDialog.visible
         onActivated: syncManager.refresh()
     }
 
@@ -173,11 +192,11 @@ ApplicationWindow {
             text: qsTr("Sync folders")
             font.bold: true
         }
-        Label {
-            text: trayPresentation.tooltip.split("\n")[0] + (syncManager.statusMessage ? "\n" + syncManager.statusMessage : "")
-            textFormat: Text.PlainText
+        StatusMessageView {
+            objectName: "syncStatusMessage"
+            text: trayPresentation.tooltip + (syncManager.statusMessage ? "\n" + syncManager.statusMessage : "")
             width: parent.width
-            wrapMode: Text.Wrap
+            maximumHeight: parent.height / 3
         }
 
         ListView {
@@ -192,6 +211,7 @@ ApplicationWindow {
             delegate: SyncFolderDelegate {
                 width: folderList.width - (folderList.ScrollBar.vertical.visible ? folderList.ScrollBar.vertical.width : 0)
                 backend: syncManager
+                syncStatus: root.folderStatuses.find(status => status.folder_id === modelData.id) || null
             }
 
             Label {

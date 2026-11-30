@@ -6,6 +6,7 @@ Frame {
     required property var modelData
     readonly property var folder: modelData
     required property var backend
+    property var syncStatus: null
     padding: 12
 
     contentItem: Column {
@@ -46,16 +47,31 @@ Frame {
             folderId: control.folder.driveFolderId
             folderPath: control.folder.driveFolderPath
         }
+        Label {
+            objectName: "syncFolderError"
+            width: parent.width
+            visible: folderStatus.errorText.length > 0
+            text: folderStatus.errorText
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+        }
         Flow {
             objectName: "syncFolderActions"
             width: parent.width
             spacing: 6
 
-            Label {
-                text: !control.folder.enabled ? qsTr("Paused")
-                    : !control.backend.connected || !control.backend.authenticationKnown ? qsTr("Status unavailable")
-                    : !control.backend.authenticated ? qsTr("Signed out")
-                    : control.folder.running ? qsTr("Syncing") : qsTr("Starting\u2026")
+            FolderStatusLabel {
+                id: folderStatus
+                objectName: "syncFolderStatus"
+                folderEnabled: control.folder.enabled
+                workerRunning: control.folder.running
+                connected: control.backend.connected
+                authenticationKnown: control.backend.authenticationKnown
+                authenticated: control.backend.authenticated
+                syncState: control.backend.syncState
+                snapshot: control.syncStatus
+                width: Math.min(implicitWidth, parent.width)
+                wrapMode: Text.Wrap
                 height: Math.max(implicitHeight, syncSwitch.implicitHeight)
                 verticalAlignment: Text.AlignVCenter
             }

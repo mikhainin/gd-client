@@ -8,6 +8,7 @@ mod application;
 pub mod cxxqt_object;
 mod dbus_client;
 mod local_picker;
+mod logs;
 #[cfg(feature = "test-support")]
 mod smoke;
 

@@ -5,6 +5,8 @@ pub mod cxxqt_object;
 mod dbus_client;
 #[path = "../src/local_picker.rs"]
 mod local_picker;
+#[path = "../src/logs.rs"]
+mod logs;
 
 use std::path::Path;
 use std::process::Command;
