@@ -279,6 +279,21 @@ impl SyncEngine {
         Ok(folders.into_iter().map(|f| (f.id, f.name)).collect())
     }
 
+    /// Resolves an available Drive folder's actual name for automatic display names.
+    pub async fn drive_folder_name(&self, folder_id: &str) -> Result<String, SyncError> {
+        let file = tokio::time::timeout(Duration::from_secs(25), self.drive.get_file(folder_id))
+            .await
+            .map_err(|source| SyncError::Timeout {
+                operation: "looking up the Drive folder name",
+                source: Box::new(source),
+            })??;
+        file.filter(|file| {
+            file.mime_type == FOLDER_MIME_TYPE && !file.trashed && !file.name.is_empty()
+        })
+        .map(|file| file.name)
+        .ok_or_else(|| SyncError::Api("Drive folder is missing, trashed, or invalid".into()))
+    }
+
     /// Starts (or restarts) synchronisation for a single folder, spawning a
     /// background task that runs until [`Self::stop_folder`] is called or the
     /// task fails fatally. Restarting an already-running folder first aborts
@@ -2006,6 +2021,55 @@ fn now_secs() -> i64 {
 mod tests {
     use super::*;
     use crate::drive_client::tests::{Reply, Server};
+
+    #[tokio::test]
+    async fn drive_folder_name_uses_metadata_and_rejects_unavailable_folders() {
+        let server = Server::start(vec![
+            Reply::json(
+                r#"{"id":"folder","name":"Remote / folder","mimeType":"application/vnd.google-apps.folder"}"#,
+            ),
+            Reply::error(404),
+            Reply::json(
+                r#"{"id":"folder","name":"Deleted","mimeType":"application/vnd.google-apps.folder","trashed":true}"#,
+            ),
+            Reply::json(r#"{"id":"folder","name":"File","mimeType":"text/plain"}"#),
+            Reply::json(
+                r#"{"id":"folder","name":"","mimeType":"application/vnd.google-apps.folder"}"#,
+            ),
+        ]);
+        let (root, _, engine) = local_fixture(&server, b"old").await;
+        assert_eq!(
+            engine.drive_folder_name("folder").await.unwrap(),
+            "Remote / folder"
+        );
+        for _ in 0..4 {
+            assert!(matches!(
+                engine.drive_folder_name("folder").await,
+                Err(SyncError::Api(_))
+            ));
+        }
+        let requests: Vec<_> = server.requests.try_iter().collect();
+        assert_eq!(requests.len(), 5);
+        assert!(requests
+            .iter()
+            .all(|request| request.starts_with("GET /files/folder?")));
+        drop(engine);
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn drive_folder_name_preserves_http_timeout_and_source() {
+        let mut reply = Reply::json("{}");
+        reply.header_delay = Duration::from_millis(150);
+        let server = Server::start(vec![reply]);
+        let (root, _, mut engine) = local_fixture(&server, b"old").await;
+        engine.drive = Arc::new(server.client(Duration::from_millis(35), Duration::from_secs(2)));
+        let error = engine.drive_folder_name("folder").await.unwrap_err();
+        assert!(matches!(error, SyncError::Http(ref source) if source.is_timeout()));
+        assert!(std::error::Error::source(&error).is_some());
+        drop(engine);
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
 
     #[tokio::test]
     async fn startup_blocks_all_overlapping_roots_without_touching_them() {

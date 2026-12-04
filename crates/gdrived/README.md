@@ -92,6 +92,18 @@ Drive lookup runs when listing configuration. The added path argument/row
 field follows the Drive ID and changes the D-Bus wire signatures: upgrade
 `gdrive-ui` and `gdrived` together and restart the daemon.
 
+An empty or whitespace-only `display_name` in `AddSyncFolder` generates
+`<remote name> / <local name>`, or just `<remote name>` when they match exactly.
+My Drive uses `My Drive`; other IDs resolve their actual, non-trashed folder
+name through Drive metadata with a 25-second whole-operation deadline,
+including authentication. The local name is the final path component, ignoring
+trailing separators (the filesystem root is `/`). Lookup failure rejects the
+request without saving or starting a folder. The lookup runs outside the state
+lock; configuration/session changes during it require a retry. Custom names
+are preserved without a metadata lookup. Generated names are saved once, not
+recomputed on listing or remote rename. Clients should allow 30 seconds for
+automatic-name Add requests, including the subsequent local-root inspection.
+
 `SyncStatus` returns the engine's authoritative in-memory per-folder activity
 and outstanding failures, with a revision monotonic within one daemon lifetime.
 Discard cached revisions when the bus owner changes. `SyncStatusChanged(t)`

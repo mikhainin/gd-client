@@ -626,7 +626,7 @@ impl DriveClient {
         let request = self
             .http
             .get(format!("{}/files/{file_id}", self.api_base))
-            .timeout(METADATA_TIMEOUT)
+            .timeout(self.metadata_timeout)
             .query(&[(
                 "fields",
                 "id,name,mimeType,parents,modifiedTime,md5Checksum,size,trashed",

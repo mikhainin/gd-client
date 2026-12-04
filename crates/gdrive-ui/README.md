@@ -71,16 +71,22 @@ server-expired refresh token still requires sign-in; Google's external
 **Testing** OAuth clients issue seven-day refresh tokens for Drive access.
 See the [daemon's OAuth setup](../gdrived/README.md#oauth-client-configuration).
 
-**Add folder…** accepts a display name, Drive selection, local path, and optional
+**Add folder…** accepts an optional display name, Drive selection, local path, and optional
 owner user/group, and always submits the new folder as enabled. Local Browse
 prefers `kdialog`, otherwise an in-app directory browser supports navigation
 and creating a subfolder. Local paths can also be typed directly. Accepting
 Add clears the name, Drive selection, and local path immediately, even if the
 daemon later rejects the request; owner fields remain. Canceling Add preserves
 its pending fields. There is no edit operation for existing entries.
-The **Add** action stays disabled until the display name contains non-whitespace
-text and the local path is absolute, and while a mutation or local picker is
-pending. Opening the dialog focuses the display name.
+An empty or whitespace-only display name defaults to `<remote name> / <local name>`,
+or just `<remote name>` when the folder names match exactly. The local name is
+the final directory component, ignoring trailing separators; root Drive uses
+`My Drive`. For non-root selections, including manually entered IDs, the daemon
+looks up the actual remote name before saving. Lookup failures reject Add with
+an error rather than saving a guessed name. Explicit names remain unchanged,
+and existing entries are not renamed.
+The **Add** action stays disabled until the local path is absolute, and while a
+mutation or local picker is pending. Opening the dialog focuses the display name.
 The built-in browser enables **Create** only for a nonempty single folder name,
 excluding `.`, `..`, and names containing `/` or `\`; revealing the name field
 focuses it.
@@ -199,6 +205,10 @@ Failures appear in the dialog with Retry, not as an empty folder listing.
 Changing folders or closing the dialog aborts the pending UI request and
 invalidates any completion already queued to Qt.
 
+Adding a folder with an automatic display name also has a **30-second overall
+deadline**, allowing the daemon's 25-second remote-name lookup and three-second
+local-root inspection to finish before the client times out. These run off the
+GUI thread, and lookup failures are shown as mutation errors.
 Other daemon requests and the portal preference lookup have a **5-second
 overall deadline**. Polls are coalesced while a refresh is pending, and
 mutation controls are disabled during a mutation. Starting a mutation
@@ -300,6 +310,10 @@ shown through the UI's sync-error state, remote download retry, and idle recover
 It then injects a 401 for the synthetic nonrefreshable session and verifies that
 the actual window, authentication action, folder row, and tray show signed out
 without deleting the token cache.
+Before credential rejection, D-Bus Add requests verify automatic remote/local
+names, matching names, manual-ID lookup, custom-name preservation, and rejection
+of a missing remote folder without changing the configured bindings. These
+temporary bindings are paused and removed; the UI still does not submit Add.
 It accepts both legacy replacement Trash and retained-history rename requests;
 this is an integration smoke, not a replacement-retention policy assertion.
 

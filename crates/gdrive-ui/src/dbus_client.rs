@@ -246,10 +246,10 @@ impl Drop for PendingRequest {
 }
 
 pub async fn execute(request: Request) -> Result<Response, String> {
-    let deadline = if matches!(request, Request::ListDriveFolders(_)) {
-        BROWSE_TIMEOUT
-    } else {
-        CONTROL_TIMEOUT
+    let deadline = match &request {
+        Request::ListDriveFolders(_) => BROWSE_TIMEOUT,
+        Request::AddFolder { display_name, .. } if display_name.trim().is_empty() => BROWSE_TIMEOUT,
+        _ => CONTROL_TIMEOUT,
     };
     execute_with_timeout(request, deadline).await
 }
@@ -477,13 +477,19 @@ mod tests {
             owner_group: String,
             enabled: bool,
         ) -> String {
-            assert_eq!(display_name, "Projects");
+            let automatic_name = display_name.trim().is_empty();
+            if !automatic_name {
+                assert_eq!(display_name, "Projects");
+            }
             assert_eq!(drive_folder_id, "projects-id");
             assert_eq!(drive_folder_path, "My Drive/Projects");
             assert_eq!(local_path, "/fixture");
             assert_eq!(owner_user, "user");
             assert_eq!(owner_group, "group");
             assert!(!enabled);
+            if automatic_name {
+                tokio::time::sleep(CONTROL_TIMEOUT + Duration::from_secs(1)).await;
+            }
             "folder".into()
         }
 
@@ -573,6 +579,20 @@ mod tests {
             .await,
             Ok(Response::Done)
         ));
+        let (automatic_add, refresh) = tokio::join!(
+            execute(Request::AddFolder {
+                display_name: " \t ".into(),
+                drive_folder_id: "projects-id".into(),
+                drive_folder_path: "My Drive/Projects".into(),
+                local_path: "/fixture".into(),
+                owner_user: "user".into(),
+                owner_group: "group".into(),
+                enabled: false,
+            }),
+            execute(Request::Refresh),
+        );
+        assert!(matches!(automatic_add, Ok(Response::Done)));
+        assert!(matches!(refresh, Ok(Response::Snapshot(_, Ok(true)))));
 
         assert!(matches!(
             execute(Request::DarkMode).await,

@@ -300,8 +300,9 @@ def smoke(args):
                 return (
                     state.get("rootCount") == 1 and state.get("widgetMenu")
                     and state.get("platformWidgetMenu")
-                    and {"Sign out", "Hidden smoke folder", "Syncing"}
+                    and {"Sign out", "Hidden smoke folder"}
                     <= set(state.get("texts", []))
+                    and bool({"Syncing", "Idle"} & set(state.get("texts", [])))
                 )
 
             wait("production QML displays daemon folder/authentication and widget-backed menu", ui_connected)
@@ -337,6 +338,50 @@ def smoke(args):
                 and snapshot().get("syncError") == ""
                 and "g-client - Idle" in snapshot().get("tooltips", [])
             ))
+
+            def folder_call(method, signature="", *arguments, check=True):
+                return subprocess.run(
+                    ["busctl", "--user", "--timeout=30s", "--json=short", "call",
+                     "org.gclient.GDrive1", "/org/gclient/GDrive1", "org.gclient.GDrive1",
+                     method, signature, *arguments],
+                    env=environment, capture_output=True, text=True, timeout=32, check=check,
+                )
+
+            stage = "automatic display names resolve remote metadata and persist"
+            with drive.lock:
+                drive.files["name-folder"] = ({
+                    "id": "name-folder", "name": "Documents",
+                    "mimeType": "application/vnd.google-apps.folder", "trashed": False,
+                }, b"")
+            for name, remote_id, local_name, remote_path, expected in [
+                ("", "name-folder", "mirror", "My Drive/Old name", "Documents / mirror"),
+                (" \t ", "name-folder", "Documents/", "", "Documents"),
+                ("Custom", "missing-id", "custom", "", "Custom"),
+            ]:
+                added = folder_call(
+                    "AddSyncFolder", "ssssssb", name, remote_id, remote_path,
+                    str(run / local_name), "", "", "false",
+                )
+                folder_id, = json.loads(added.stdout)["data"]
+                rows, = json.loads(folder_call("ListSyncFolders").stdout)["data"]
+                row, = [row for row in rows if row[0] == folder_id]
+                if row[1] != expected or row[2:4] != [remote_id, remote_path] or row[7]:
+                    raise RuntimeError(f"unexpected saved folder: {row}")
+                folder_call("RemoveSyncFolder", "s", folder_id)
+            failure = folder_call(
+                "AddSyncFolder", "ssssssb", "", "missing-id", "",
+                str(run / "missing"), "", "", "false", check=False,
+            )
+            if failure.returncode == 0:
+                raise RuntimeError("missing remote folder accepted without a display name")
+            rows, = json.loads(folder_call("ListSyncFolders").stdout)["data"]
+            if len(rows) != 1:
+                raise RuntimeError("failed name lookup changed the configured folders")
+            with drive.lock:
+                del drive.files["name-folder"]
+            checks.append(stage)
+            print(f"PASS: {stage}", flush=True)
+
             with drive.lock:
                 drive.reject_credentials = True
             wait("rejected credentials show signed out in production window and tray", lambda: (
